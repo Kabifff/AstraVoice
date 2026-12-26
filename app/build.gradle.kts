@@ -8,11 +8,13 @@ android {
  buildFeatures { compose = true }
 }
 dependencies {
- implementation(platform("androidx.compose:compose-bom:2026.12.00"))
+ // Keep the Compose and AndroidX versions compatible with AGP 8.13 and API 36.
+ // Newer releases in BOM 2026.12.00 require AGP 9.1+ and API 37.
+ implementation(platform("androidx.compose:compose-bom:2025.08.00"))
  implementation("androidx.compose.ui:ui")
  implementation("androidx.compose.foundation:foundation")
  implementation("androidx.compose.material3:material3")
- implementation("androidx.activity:activity-compose:1.12.1")
- implementation("androidx.core:core-ktx:1.17.0")
+ implementation("androidx.activity:activity-compose:1.10.1")
+ implementation("androidx.core:core-ktx:1.16.0")
  implementation("com.alphacephei:vosk-android:0.3.47")
 }
