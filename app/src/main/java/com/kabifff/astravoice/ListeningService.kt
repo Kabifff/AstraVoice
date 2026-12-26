@@ -41,7 +41,9 @@ class ListeningService: Service() {
   for(i in names.indices) {
    val wake=norm(prefs.getString(names[i],defaults[i]) ?: "")
    if(wake.isNotEmpty() && (text==wake || text.startsWith("$wake "))) {
-    selected=names[i]; expires=System.currentTimeMillis()+12000; status("${names[i]} activated")
+    selected=names[i]; expires=System.currentTimeMillis()+12000
+    SoundFeedback.play(names[i], true)
+    status("${names[i]} activated")
     val remainder=text.removePrefix(wake).trim()
     if(remainder.isNotEmpty()) { selected=null; ask(names[i],remainder) }
     return
@@ -60,12 +62,16 @@ class ListeningService: Service() {
   if(engine.speak(text.take(3500),TextToSpeech.QUEUE_FLUSH,null,"response")==TextToSpeech.ERROR) busy=false
  }
  private fun ask(name:String,question:String) {
-  if(name=="Copilot") { speak("Copilot API is not implemented."); return }
+  if(name=="Copilot") { SoundFeedback.play(name,false); speak("Copilot API is not implemented."); return }
   val key=SecureKeys(this).get(name)
   val model=getSharedPreferences("settings",MODE_PRIVATE).getString("model_$name","") ?: ""
-  if(key.isNullOrBlank() || model.isBlank()) { speak("Configure $name credentials and model."); return }
+  if(key.isNullOrBlank() || model.isBlank()) { SoundFeedback.play(name,false); speak("Configure $name credentials and model."); return }
   busy=true; status("Contacting $name")
-  Thread { val answer=try { AiClient.ask(name,model,key,question) } catch(e:Exception) { "Request failed: ${e.message?.take(80)}" }; speak(answer) }.start()
+  Thread {
+   val answer=try { AiClient.ask(name,model,key,question) }
+   catch(e:Exception) { SoundFeedback.play(name,false); "Request failed: ${e.message?.take(80)}" }
+   speak(answer)
+  }.start()
  }
  private fun listen() {
   val dir=File(filesDir,"vosk-model")
