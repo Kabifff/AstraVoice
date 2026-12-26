@@ -1,0 +1,92 @@
+package com.kabifff.astravoice
+import android.app.*
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.*
+import android.os.IBinder
+import android.speech.tts.TextToSpeech
+import org.vosk.Model
+import org.vosk.Recognizer
+import org.json.JSONObject
+import java.io.File
+
+class ListeningService: Service() {
+ @Volatile private var running = false
+ @Volatile private var busy = false
+ private var record: AudioRecord? = null
+ private var tts: TextToSpeech? = null
+ private var selected: String? = null
+ private var expires = 0L
+ override fun onBind(intent: Intent?): IBinder? = null
+ override fun onCreate() { super.onCreate(); getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("listen", "AstraVoice", NotificationManager.IMPORTANCE_LOW)); tts = TextToSpeech(this) {} }
+ private fun status(text:String) {
+  val stop = PendingIntent.getService(this, 1, Intent(this, ListeningService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+  val note = Notification.Builder(this,"listen").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("AstraVoice").setContentText(text).setOngoing(true).addAction(Notification.Action.Builder(null,"Stop",stop).build()).build()
+  startForeground(101,note,ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+ }
+ override fun onStartCommand(intent:Intent?, flags:Int, startId:Int):Int {
+  if(intent?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
+  if(!running) { running=true; status("Loading offline model"); Thread { listen() }.start() }
+  return START_NOT_STICKY
+ }
+ private fun norm(s:String)=s.lowercase().replace(Regex("[^\\p{L}\\p{N} ]")," ").replace(Regex("\\s+")," ").trim()
+ private fun phrase(raw:String) {
+  if(busy) return
+  val text=norm(raw); if(text.isEmpty()) return
+  if(selected != null && System.currentTimeMillis() < expires) { val name=selected!!; selected=null; ask(name,text); return }
+  selected=null
+  val names=listOf("Claude","Copilot","Gemini","ChatGPT")
+  val defaults=listOf("Computer","Hey Copilot","Hey Gemini","Hey GPT")
+  val prefs=getSharedPreferences("settings",MODE_PRIVATE)
+  for(i in names.indices) {
+   val wake=norm(prefs.getString(names[i],defaults[i]) ?: "")
+   if(wake.isNotEmpty() && (text==wake || text.startsWith("$wake "))) {
+    selected=names[i]; expires=System.currentTimeMillis()+12000; status("${names[i]} activated")
+    val remainder=text.removePrefix(wake).trim()
+    if(remainder.isNotEmpty()) { selected=null; ask(names[i],remainder) }
+    return
+   }
+  }
+ }
+ private fun speak(text:String) {
+  busy=true; status("Speaking response")
+  val engine=tts
+  if(engine==null) { busy=false; return }
+  engine.setOnUtteranceProgressListener(object:android.speech.tts.UtteranceProgressListener() {
+   override fun onStart(id:String?) {}
+   override fun onDone(id:String?) { busy=false; status("Listening") }
+   override fun onError(id:String?) { busy=false; status("Listening") }
+  })
+  if(engine.speak(text.take(3500),TextToSpeech.QUEUE_FLUSH,null,"response")==TextToSpeech.ERROR) busy=false
+ }
+ private fun ask(name:String,question:String) {
+  if(name=="Copilot") { speak("Copilot API is not implemented."); return }
+  val key=SecureKeys(this).get(name)
+  val model=getSharedPreferences("settings",MODE_PRIVATE).getString("model_$name","") ?: ""
+  if(key.isNullOrBlank() || model.isBlank()) { speak("Configure $name credentials and model."); return }
+  busy=true; status("Contacting $name")
+  Thread { val answer=try { AiClient.ask(name,model,key,question) } catch(e:Exception) { "Request failed: ${e.message?.take(80)}" }; speak(answer) }.start()
+ }
+ private fun listen() {
+  val dir=File(filesDir,"vosk-model")
+  if(!File(dir,"am").isDirectory || !File(dir,"conf").isDirectory) { status("Import Vosk model first"); running=false; stopSelf(); return }
+  try {
+   Model(dir.absolutePath).use { model -> Recognizer(model,16000f).use { rec ->
+    val min=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)
+    check(min>0)
+    val audio=AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,maxOf(min*2,8192))
+    record=audio; check(audio.state==AudioRecord.STATE_INITIALIZED)
+    audio.startRecording(); status("Listening")
+    val bytes=ByteArray(4096)
+    while(running) {
+     val n=audio.read(bytes,0,bytes.size)
+     if(n<=0) continue
+     if(busy) { rec.reset(); continue }
+     if(rec.acceptWaveForm(bytes,n)) phrase(JSONObject(rec.result).optString("text"))
+    }
+   } }
+  } catch(e:Exception) { status("Recognizer error: ${e.message?.take(60)}") }
+  finally { record?.let { try { it.stop() } catch(_:Exception) {}; it.release() }; record=null; running=false; stopSelf() }
+ }
+ override fun onDestroy() { running=false; record?.let { try { it.stop() } catch(_:Exception) {} }; tts?.stop(); tts?.shutdown(); super.onDestroy() }
+}
