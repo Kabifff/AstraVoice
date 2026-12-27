@@ -29,6 +29,8 @@ import java.util.zip.ZipInputStream
 class MainActivity : ComponentActivity() {
  private val modelStatus = mutableStateOf("Offline model not installed")
  private val listeningStatus = mutableStateOf("Not listening")
+ private val updateStatus = mutableStateOf("Check GitHub Releases for updates")
+ private val release = mutableStateOf<UpdateManager.Release?>(null)
  private val permission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
   if (it[Manifest.permission.RECORD_AUDIO] == true) start() else listeningStatus.value = "Microphone permission required"
  }
@@ -64,19 +66,26 @@ class MainActivity : ComponentActivity() {
   }.start()
  }
  private fun start() {
-  if (!File(filesDir, "vosk-model/am").isDirectory || !File(filesDir, "vosk-model/conf").isDirectory) {
-   listeningStatus.value = "Import a Vosk model before starting. Nothing is listening yet."
-   return
-  }
+  if (!File(filesDir, "vosk-model/am").isDirectory || !File(filesDir, "vosk-model/conf").isDirectory) { listeningStatus.value = "Import a Vosk model first"; return }
   if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
    val requests = mutableListOf(Manifest.permission.RECORD_AUDIO)
    if (Build.VERSION.SDK_INT >= 33) requests.add(Manifest.permission.POST_NOTIFICATIONS)
    permission.launch(requests.toTypedArray()); return
   }
-  try {
-   ContextCompat.startForegroundService(this, Intent(this, ListeningService::class.java))
-   listeningStatus.value = "Starting microphone service. Check the persistent notification for live status."
-  } catch (e: Exception) { listeningStatus.value = "Could not start: ${e.message}" }
+  try { ContextCompat.startForegroundService(this, Intent(this, ListeningService::class.java)); listeningStatus.value = "Starting microphone service" }
+  catch (e: Exception) { listeningStatus.value = "Could not start: ${e.message}" }
+ }
+ private fun checkUpdates() {
+  updateStatus.value = "Checking GitHub Releases..."
+  Thread { try {
+   val found = UpdateManager.latest()
+   runOnUiThread { release.value = found; updateStatus.value = if (found == null) "No published APK release found yet" else "Latest release: ${found.label}. Tap Download update to verify its version." }
+  } catch (e: Exception) { runOnUiThread { updateStatus.value = "Update check failed: ${e.message}" } } }.start()
+ }
+ private fun installUpdate(item: UpdateManager.Release) {
+  updateStatus.value = "Downloading and verifying APK..."
+  Thread { try { val result = UpdateManager.downloadAndInstall(this, item); runOnUiThread { updateStatus.value = result } }
+   catch (e: Exception) { runOnUiThread { updateStatus.value = "Update unavailable: ${e.message}" } } }.start()
  }
  override fun onCreate(savedInstanceState: Bundle?) {
   super.onCreate(savedInstanceState)
@@ -85,28 +94,34 @@ class MainActivity : ComponentActivity() {
   if (File(filesDir, "vosk-model/am").isDirectory) modelStatus.value = "Offline model ready"
   val prefs = getSharedPreferences("settings", MODE_PRIVATE)
   val vault = SecureKeys(this)
+  @Suppress("DEPRECATION") val version = packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown"
   val cosmic = darkColorScheme(primary = Color(0xFFBBA6FF), secondary = Color(0xFF67E8F9), background = Color(0xFF100D24), surface = Color(0xFF211B3C), onBackground = Color.White, onSurface = Color.White)
   setContent { MaterialTheme(colorScheme = cosmic) {
    Column(Modifier.fillMaxSize().background(Color(0xFF100D24)).verticalScroll(rememberScrollState()).padding(20.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-     Image(painterResource(R.drawable.astravoice_icon), contentDescription = "Pip the AstraVoice astronaut", modifier = Modifier.size(80.dp))
+     Image(painterResource(R.drawable.astravoice_icon), contentDescription = "Pip the AstraVoice astronaut", modifier = Modifier.size(92.dp))
      Spacer(Modifier.width(14.dp))
-     Column { Text("AstraVoice ✦", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold); Text("Your little cosmic AI companion", color = Color(0xFF67E8F9)) }
+     Column { Text("AstraVoice ✦", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold); Text("Your cosmic companion", color = Color(0xFF67E8F9)); Text("Version $version", style = MaterialTheme.typography.labelMedium) }
     }
     Spacer(Modifier.height(18.dp))
     ElevatedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
-     Text("✦ Listening setup", style = MaterialTheme.typography.titleLarge)
-     Text(modelStatus.value)
-     Text(listeningStatus.value, color = Color(0xFF67E8F9))
+     Text("✦ Listening station", style = MaterialTheme.typography.titleLarge)
+     Text(modelStatus.value); Text(listeningStatus.value, color = Color(0xFF67E8F9))
      Spacer(Modifier.height(8.dp))
      Button(onClick = { picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }) { Text("Import offline speech model") }
-     Text("Required: download a small Vosk model ZIP first. Wake words cannot work without it.")
-     Spacer(Modifier.height(8.dp))
      Row { Button(onClick = { start() }) { Text("Start listening") }; Spacer(Modifier.width(8.dp)); OutlinedButton(onClick = { stopService(Intent(this@MainActivity, ListeningService::class.java)); listeningStatus.value = "Stopped" }) { Text("Stop") } }
     } }
-    Spacer(Modifier.height(16.dp))
-    Text("Assistant wake phrases", style = MaterialTheme.typography.titleLarge)
-    Text("Edit each phrase, then tap Save. You can use any typed phrase, but offline recognition accuracy varies.")
+    Spacer(Modifier.height(12.dp))
+    DiagnosticsPanel()
+    Spacer(Modifier.height(12.dp))
+    ElevatedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
+     Text("✦ Updates", style = MaterialTheme.typography.titleLarge)
+     Text(updateStatus.value)
+     Row { Button(onClick = { checkUpdates() }) { Text("Check for updates") }; Spacer(Modifier.width(8.dp)); if (release.value != null) OutlinedButton(onClick = { installUpdate(release.value!!) }) { Text("Download update") } }
+     Text("Uses published GitHub Releases only. Android will ask you to approve installation.", style = MaterialTheme.typography.bodySmall)
+    } }
+    Spacer(Modifier.height(18.dp))
+    Text("✦ Assistant wake phrases", style = MaterialTheme.typography.titleLarge)
     val names = listOf("Claude", "Copilot", "Gemini", "ChatGPT")
     val defaults = listOf("Computer", "Hey Copilot", "Hey Gemini", "Hey GPT")
     names.forEachIndexed { index, name ->
@@ -128,9 +143,9 @@ class MainActivity : ComponentActivity() {
       } else Text("Copilot voice API connection is not yet implemented.")
      } }
     }
-    Spacer(Modifier.height(16.dp))
-    Text("Experimental Android alpha. AI requests require internet. Background microphone operation depends on Android permissions and system restrictions.")
+    Text("Experimental alpha. Microphone diagnostics and release updates require device testing.")
    }
   } }
+  checkUpdates()
  }
 }
