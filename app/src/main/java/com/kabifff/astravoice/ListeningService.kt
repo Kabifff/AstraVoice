@@ -9,6 +9,7 @@ import org.vosk.Model
 import org.vosk.Recognizer
 import org.json.JSONObject
 import java.io.File
+import kotlin.math.sqrt
 
 class ListeningService: Service() {
  @Volatile private var running = false
@@ -20,19 +21,21 @@ class ListeningService: Service() {
  override fun onBind(intent: Intent?): IBinder? = null
  override fun onCreate() { super.onCreate(); getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("listen", "AstraVoice", NotificationManager.IMPORTANCE_LOW)); tts = TextToSpeech(this) {} }
  private fun status(text:String) {
+  VoiceDiagnostics.write(this, state=text)
   val stop = PendingIntent.getService(this, 1, Intent(this, ListeningService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
   val note = Notification.Builder(this,"listen").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("AstraVoice").setContentText(text).setOngoing(true).addAction(Notification.Action.Builder(null,"Stop",stop).build()).build()
   startForeground(101,note,ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
  }
  override fun onStartCommand(intent:Intent?, flags:Int, startId:Int):Int {
   if(intent?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
-  if(!running) { running=true; status("Loading offline model"); Thread { listen() }.start() }
+  if(!running) { running=true; VoiceDiagnostics.write(this, error="", words="", wake=""); status("Loading offline model"); Thread { listen() }.start() }
   return START_NOT_STICKY
  }
  private fun norm(s:String)=s.lowercase().replace(Regex("[^\\p{L}\\p{N} ]")," ").replace(Regex("\\s+")," ").trim()
  private fun phrase(raw:String) {
   if(busy) return
   val text=norm(raw); if(text.isEmpty()) return
+  VoiceDiagnostics.write(this, words=raw)
   if(selected != null && System.currentTimeMillis() < expires) { val name=selected!!; selected=null; ask(name,text); return }
   selected=null
   val names=listOf("Claude","Copilot","Gemini","ChatGPT")
@@ -42,6 +45,7 @@ class ListeningService: Service() {
    val wake=norm(prefs.getString(names[i],defaults[i]) ?: "")
    if(wake.isNotEmpty() && (text==wake || text.startsWith("$wake "))) {
     selected=names[i]; expires=System.currentTimeMillis()+12000
+    VoiceDiagnostics.write(this, wake="${names[i]}: $wake")
     SoundFeedback.play(names[i], true)
     status("${names[i]} activated")
     val remainder=text.removePrefix(wake).trim()
@@ -69,7 +73,7 @@ class ListeningService: Service() {
   busy=true; status("Contacting $name")
   Thread {
    val answer=try { AiClient.ask(name,model,key,question) }
-   catch(e:Exception) { SoundFeedback.play(name,false); "Request failed: ${e.message?.take(80)}" }
+   catch(e:Exception) { SoundFeedback.play(name,false); VoiceDiagnostics.write(this,error=e.message ?: "AI request failed"); "Request failed: ${e.message?.take(80)}" }
    speak(answer)
   }.start()
  }
@@ -83,16 +87,26 @@ class ListeningService: Service() {
     val audio=AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,maxOf(min*2,8192))
     record=audio; check(audio.state==AudioRecord.STATE_INITIALIZED)
     audio.startRecording(); status("Listening")
+    val route=audio.routedDevice
+    VoiceDiagnostics.write(this, source=route?.productName?.toString() ?: "Android default microphone")
     val bytes=ByteArray(4096)
+    var lastLevel=0L
     while(running) {
      val n=audio.read(bytes,0,bytes.size)
      if(n<=0) continue
+     if(System.currentTimeMillis()-lastLevel > 250) {
+      var sum=0.0; var j=0
+      while(j+1<n) { val sample=((bytes[j+1].toInt() shl 8) or (bytes[j].toInt() and 255)).toShort().toInt(); sum+=sample.toDouble()*sample; j+=2 }
+      val rms=if(j>0) sqrt(sum/(j/2))/32768.0 else 0.0
+      VoiceDiagnostics.write(this, level=(rms*400).toInt().coerceIn(0,100))
+      lastLevel=System.currentTimeMillis()
+     }
      if(busy) { rec.reset(); continue }
      if(rec.acceptWaveForm(bytes,n)) phrase(JSONObject(rec.result).optString("text"))
     }
    } }
-  } catch(e:Exception) { status("Recognizer error: ${e.message?.take(60)}") }
+  } catch(e:Exception) { VoiceDiagnostics.write(this,error=e.message ?: "Recognizer failed"); status("Recognizer error: ${e.message?.take(60)}") }
   finally { record?.let { try { it.stop() } catch(_:Exception) {}; it.release() }; record=null; running=false; stopSelf() }
  }
- override fun onDestroy() { running=false; record?.let { try { it.stop() } catch(_:Exception) {} }; tts?.stop(); tts?.shutdown(); super.onDestroy() }
+ override fun onDestroy() { running=false; VoiceDiagnostics.write(this,state="Stopped",level=0); record?.let { try { it.stop() } catch(_:Exception) {} }; tts?.stop(); tts?.shutdown(); super.onDestroy() }
 }
