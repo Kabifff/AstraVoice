@@ -122,6 +122,7 @@ class MainActivity : ComponentActivity() {
     } }
     Spacer(Modifier.height(18.dp))
     Text("✦ Assistant wake phrases", style = MaterialTheme.typography.titleLarge)
+    CoffeeTalkSettingsCard()
     val names = listOf("Claude", "Copilot", "Gemini", "ChatGPT")
     val defaults = listOf("Computer", "Hey Copilot", "Hey Gemini", "Hey GPT")
     names.forEachIndexed { index, name ->
