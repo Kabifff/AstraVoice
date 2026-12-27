@@ -18,17 +18,19 @@ class ListeningService: Service() {
  private var tts: TextToSpeech? = null
  private var selected: String? = null
  private var expires = 0L
+ private var coffeeHandoff: String? = null
  override fun onBind(intent: Intent?): IBinder? = null
  override fun onCreate() { super.onCreate(); getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("listen", "AstraVoice", NotificationManager.IMPORTANCE_LOW)); tts = TextToSpeech(this) {} }
  private fun status(text:String) {
   VoiceDiagnostics.write(this, state=text)
   val stop = PendingIntent.getService(this, 1, Intent(this, ListeningService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-  val note = Notification.Builder(this,"listen").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("AstraVoice").setContentText(text).setOngoing(true).addAction(Notification.Action.Builder(null,"Stop",stop).build()).build()
-  startForeground(101,note,ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+  val builder = Notification.Builder(this,"listen").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("AstraVoice").setContentText(text).setOngoing(true).addAction(Notification.Action.Builder(null,"Stop",stop).build())
+  coffeeHandoff?.let { builder.addAction(CoffeeTalkBridge.action(this, it)) }
+  startForeground(101,builder.build(),ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
  }
  override fun onStartCommand(intent:Intent?, flags:Int, startId:Int):Int {
   if(intent?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
-  if(!running) { running=true; VoiceDiagnostics.write(this, error="", words="", wake=""); status("Loading offline model"); Thread { listen() }.start() }
+  if(!running) { running=true; coffeeHandoff=null; VoiceDiagnostics.write(this, error="", words="", wake=""); status("Loading offline model"); Thread { listen() }.start() }
   return START_NOT_STICKY
  }
  private fun norm(s:String)=s.lowercase().replace(Regex("[^\\p{L}\\p{N} ]")," ").replace(Regex("\\s+")," ").trim()
@@ -36,15 +38,27 @@ class ListeningService: Service() {
   if(busy) return
   val text=norm(raw); if(text.isEmpty()) return
   VoiceDiagnostics.write(this, words=raw)
+  if(selected == CoffeeTalkBridge.NAME && System.currentTimeMillis() < expires) { selected=null; coffeeHandoff=text; VoiceDiagnostics.write(this,wake="CoffeeTalk: handoff ready"); status("CoffeeTalk ready. Tap Open CoffeeTalk in notification"); return }
   if(selected != null && System.currentTimeMillis() < expires) { val name=selected!!; selected=null; ask(name,text); return }
   selected=null
+  val coffee = CoffeeTalkBridge.match(this, raw)
+  if(coffee != null) {
+   selected=CoffeeTalkBridge.NAME; expires=System.currentTimeMillis()+12000
+   coffeeHandoff=coffee.ifBlank { null }
+   VoiceDiagnostics.write(this,wake="CoffeeTalk: ${getSharedPreferences("settings",MODE_PRIVATE).getString("CoffeeTalk",CoffeeTalkBridge.DEFAULT_WAKE)}")
+   SoundFeedback.play("CoffeeTalk",true)
+   status("CoffeeTalk activated. Tap Open CoffeeTalk in notification")
+   if(coffee.isNotBlank()) selected=null
+   else coffeeHandoff=""
+   return
+  }
   val names=listOf("Claude","Copilot","Gemini","ChatGPT")
   val defaults=listOf("Computer","Hey Copilot","Hey Gemini","Hey GPT")
   val prefs=getSharedPreferences("settings",MODE_PRIVATE)
   for(i in names.indices) {
    val wake=norm(prefs.getString(names[i],defaults[i]) ?: "")
    if(wake.isNotEmpty() && (text==wake || text.startsWith("$wake "))) {
-    selected=names[i]; expires=System.currentTimeMillis()+12000
+    coffeeHandoff=null; selected=names[i]; expires=System.currentTimeMillis()+12000
     VoiceDiagnostics.write(this, wake="${names[i]}: $wake")
     SoundFeedback.play(names[i], true)
     status("${names[i]} activated")
