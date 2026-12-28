@@ -92,7 +92,9 @@ class ListeningService: Service() {
   }.start()
  }
  private fun listen() {
-  val dir=File(filesDir,"vosk-model")
+  val dir = runCatching { ModelInstall.recover(filesDir) }.getOrElse {
+   status("Unable to recover offline model"); running=false; stopSelf(); return
+  }
   if(!File(dir,"am").isDirectory || !File(dir,"conf").isDirectory) { status("Import Vosk model first"); running=false; stopSelf(); return }
   try {
    Model(dir.absolutePath).use { model -> Recognizer(model,16000f).use { rec ->
