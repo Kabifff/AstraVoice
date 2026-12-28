@@ -36,10 +36,10 @@ class MainActivity : ComponentActivity() {
  }
  private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
   if (uri != null) Thread {
-   val stage = File(filesDir, "vosk-stage")
+   val stage = File(filesDir, "vosk-stage-" + java.util.UUID.randomUUID())
    try {
     runOnUiThread { modelStatus.value = "Importing model..." }
-    stage.deleteRecursively(); stage.mkdirs(); var total = 0L
+    check(stage.mkdir()); var total = 0L
     contentResolver.openInputStream(uri)!!.use { stream -> ZipInputStream(stream).use { zip ->
      var entry = zip.nextEntry
      while (entry != null) {
@@ -60,7 +60,7 @@ class MainActivity : ComponentActivity() {
      }
     } }
     require(File(stage, "am").isDirectory && File(stage, "conf").isDirectory) { "Not a compatible Vosk model ZIP" }
-    val dest = File(filesDir, "vosk-model"); dest.deleteRecursively(); check(stage.renameTo(dest))
+    ModelInstall.install(filesDir, stage) { org.vosk.Model(it.absolutePath).use { } }
     runOnUiThread { modelStatus.value = "Offline model ready" }
    } catch (e: Exception) { stage.deleteRecursively(); runOnUiThread { modelStatus.value = "Import failed: ${e.message}" } }
   }.start()
@@ -91,7 +91,9 @@ class MainActivity : ComponentActivity() {
   super.onCreate(savedInstanceState)
   window.statusBarColor = android.graphics.Color.rgb(16, 13, 36)
   window.navigationBarColor = android.graphics.Color.rgb(16, 13, 36)
-  if (File(filesDir, "vosk-model/am").isDirectory) modelStatus.value = "Offline model ready"
+  runCatching { ModelInstall.recover(filesDir) }
+   .onSuccess { if (File(it, "am").isDirectory) modelStatus.value = "Offline model ready" }
+   .onFailure { modelStatus.value = "Recovery failed: ${it.message}" }
   val prefs = getSharedPreferences("settings", MODE_PRIVATE)
   val vault = SecureKeys(this)
   @Suppress("DEPRECATION") val version = packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown"
