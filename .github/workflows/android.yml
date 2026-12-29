@@ -23,8 +23,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-      - name: Compile debug APK
-        run: gradle :app:assembleDebug --no-daemon
+      - name: Run Android unit tests and compile debug APK
+        run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -53,6 +53,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
+      - name: Run Android unit tests
+        run: gradle :app:testDebugUnitTest --no-daemon
       - name: Restore signing keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.ASTRAVOICE_KEYSTORE_BASE64 }}
