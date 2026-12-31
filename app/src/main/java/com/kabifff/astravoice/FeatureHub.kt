@@ -11,7 +11,6 @@ import com.kabifff.astravoice.features.RadioTools
 import com.kabifff.astravoice.features.Themes
 import java.util.Locale
 
-/** Offline-first utility hub. Experimental preferences are explicitly labeled. */
 @Composable fun FeatureHub(onThemeSelected: (String) -> Unit) {
  val context = LocalContext.current
  val prefs = remember(context) { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
@@ -27,9 +26,7 @@ import java.util.Locale
   ElevatedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
    Text("Appearance", style = MaterialTheme.typography.titleLarge)
    Text("Select a palette. Changes apply immediately and persist on restart.")
-   Themes.palettes.forEach { item ->
-    Row { RadioButton(selected = theme == item.id, onClick = { theme = item.id; prefs.edit().putString("theme", item.id).apply(); onThemeSelected(item.id) }); Text(item.id, Modifier.padding(top = 12.dp)) }
-   }
+   Themes.palettes.forEach { item -> Row { RadioButton(selected = theme == item.id, onClick = { theme = item.id; prefs.edit().putString("theme", item.id).apply(); onThemeSelected(item.id) }); Text(item.id, Modifier.padding(top = 12.dp)) } }
   } }
   Spacer(Modifier.height(12.dp))
   ElevatedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
@@ -48,6 +45,8 @@ import java.util.Locale
    if (radioResult.isNotBlank()) Text(radioResult)
    Text("Reference calculations only; verify current local band plans.", style = MaterialTheme.typography.bodySmall)
   } }
+  Spacer(Modifier.height(12.dp))
+  PhoneticPracticeCard()
   Spacer(Modifier.height(12.dp))
   ElevatedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
    Text("Coffee roast notes", style = MaterialTheme.typography.titleLarge)
