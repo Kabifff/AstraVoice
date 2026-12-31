@@ -34,22 +34,30 @@ class ListeningService: Service() {
   return START_NOT_STICKY
  }
  private fun norm(s:String)=s.lowercase().replace(Regex("[^\\p{L}\\p{N} ]")," ").replace(Regex("\\s+")," ").trim()
+ private fun coffeeDirect() = getSharedPreferences("settings",MODE_PRIVATE).getBoolean("coffeetalk_direct",false)
+ private fun coffeeQuestion(text:String) {
+  if (!coffeeDirect()) { coffeeHandoff=text; status("CoffeeTalk ready. Tap Open CoffeeTalk in notification"); return }
+  busy=true; coffeeHandoff=null; status("Asking CoffeeTalk locally")
+  Thread {
+   val answer = try { CoffeeTalkLocalClient.ask(this,text) }
+   catch(e:Exception) { SoundFeedback.play("CoffeeTalk",false); VoiceDiagnostics.write(this,error=e.message ?: "CoffeeTalk request failed"); "CoffeeTalk error: ${e.message?.take(120)}" }
+   speak(answer)
+  }.start()
+ }
  private fun phrase(raw:String) {
   if(busy) return
   val text=norm(raw); if(text.isEmpty()) return
   VoiceDiagnostics.write(this, words=raw)
-  if(selected == CoffeeTalkBridge.NAME && System.currentTimeMillis() < expires) { selected=null; coffeeHandoff=text; VoiceDiagnostics.write(this,wake="CoffeeTalk: handoff ready"); status("CoffeeTalk ready. Tap Open CoffeeTalk in notification"); return }
+  if(selected == CoffeeTalkBridge.NAME && System.currentTimeMillis() < expires) { selected=null; coffeeQuestion(text); return }
   if(selected != null && System.currentTimeMillis() < expires) { val name=selected!!; selected=null; ask(name,text); return }
   selected=null
   val coffee = CoffeeTalkBridge.match(this, raw)
   if(coffee != null) {
    selected=CoffeeTalkBridge.NAME; expires=System.currentTimeMillis()+12000
-   coffeeHandoff=coffee.ifBlank { null }
-   VoiceDiagnostics.write(this,wake="CoffeeTalk: ${getSharedPreferences("settings",MODE_PRIVATE).getString("CoffeeTalk",CoffeeTalkBridge.DEFAULT_WAKE)}")
+   VoiceDiagnostics.write(this,wake="CoffeeTalk activated")
    SoundFeedback.play("CoffeeTalk",true)
-   status("CoffeeTalk activated. Tap Open CoffeeTalk in notification")
-   if(coffee.isNotBlank()) selected=null
-   else coffeeHandoff=""
+   if(coffee.isNotBlank()) { selected=null; coffeeQuestion(coffee) }
+   else { coffeeHandoff=if(coffeeDirect()) null else ""; status(if(coffeeDirect()) "CoffeeTalk activated. Ask a question" else "CoffeeTalk activated. Tap Open CoffeeTalk") }
    return
   }
   val names=listOf("Claude","Copilot","Gemini","ChatGPT")
@@ -71,13 +79,13 @@ class ListeningService: Service() {
  private fun speak(text:String) {
   busy=true; status("Speaking response")
   val engine=tts
-  if(engine==null) { busy=false; return }
+  if(engine==null) { busy=false; status("Listening"); return }
   engine.setOnUtteranceProgressListener(object:android.speech.tts.UtteranceProgressListener() {
    override fun onStart(id:String?) {}
    override fun onDone(id:String?) { busy=false; status("Listening") }
    override fun onError(id:String?) { busy=false; status("Listening") }
   })
-  if(engine.speak(text.take(3500),TextToSpeech.QUEUE_FLUSH,null,"response")==TextToSpeech.ERROR) busy=false
+  if(engine.speak(text.take(3500),TextToSpeech.QUEUE_FLUSH,null,"response")==TextToSpeech.ERROR) { busy=false; status("Listening") }
  }
  private fun ask(name:String,question:String) {
   if(name=="Copilot") { SoundFeedback.play(name,false); speak("Copilot API is not implemented."); return }
@@ -92,9 +100,7 @@ class ListeningService: Service() {
   }.start()
  }
  private fun listen() {
-  val dir = runCatching { ModelInstall.recover(filesDir) }.getOrElse {
-   status("Unable to recover offline model"); running=false; stopSelf(); return
-  }
+  val dir = runCatching { ModelInstall.recover(filesDir) }.getOrElse { status("Unable to recover offline model"); running=false; stopSelf(); return }
   if(!File(dir,"am").isDirectory || !File(dir,"conf").isDirectory) { status("Import Vosk model first"); running=false; stopSelf(); return }
   try {
    Model(dir.absolutePath).use { model -> Recognizer(model,16000f).use { rec ->
