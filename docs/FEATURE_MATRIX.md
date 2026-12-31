@@ -2,15 +2,13 @@
 
 A proposed feature is not a working feature. Android is the only target until it is stable. CI compilation does not establish device functionality.
 
-## Implemented in source; device validation still required
-- [x] Typed per-provider wake phrases, Vosk offline recognition, microphone diagnostics and sound cues
+## Core voice and AI (source implemented, device validation still required)
+- [x] Per-provider wake phrases, Vosk offline recognition, microphone diagnostics and sound cues
 - [x] Claude, ChatGPT and Gemini one-turn adapters; Android text-to-speech
-- [x] CoffeeTalk authenticated on-phone AI client, model discovery and voice routing (experimental)
+- [x] CoffeeTalk authenticated AI assistant connection and model discovery (experimental; retained as an AI provider, not as a coffee specialty tool)
 - [x] Android Keystore API key storage and signed CI APK artifact workflow
 - [x] GitHub Releases update checker endpoint correction (release behavior unverified)
-- [x] Dashboard radio wavelength and Maidenhead calculations
-- [x] Local coffee roast notes and delete controls
-- [x] Runtime theme palette selection and saved preference (device accessibility validation pending)
+- [x] Runtime theme palette selection and saved preference (accessibility validation pending)
 - [x] Privacy disclosure panel (full privacy dashboard not implemented)
 
 ## Voice and conversations
@@ -37,17 +35,13 @@ A proposed feature is not a working feature. Android is the only target until it
 - [ ] Encrypted persistent history, search, export, deletion and real incognito mode
 - [ ] Offline-only command handling and provider data disclosures
 
-## Specialty tools
-- [ ] Amateur radio study aids, current band-plan references and APRS help (excluding phonetic alphabet practice)
-- [ ] Highbridge/Meshtastic read/compose with explicit confirmation before transmitting
-- [ ] Coffee cupping, inventory and voice logging (excluding roast timer)
-
 ## Quality gates
 - [ ] Android CI and instrumented tests, accessibility and security audit
 - [ ] Galaxy S26 Ultra field tests, including Bluetooth and battery behavior
 - [ ] Resolve any 16 KB native-library alignment issues
 - [ ] Signed release APK and in-place upgrade validation
 
-## Removed at user request
-- [x] Phonetic alphabet feature removed
-- [x] Coffee roast timer removed
+## Excluded from scope at user request
+- Amateur radio calculators, study aids, band plans, APRS, and phonetic practice
+- Highbridge and Meshtastic integrations
+- Coffee roast notes, timer, cupping, inventory, and voice logging
