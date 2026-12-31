@@ -1,50 +1,47 @@
 # AstraVoice feature implementation matrix
 
-This is an honest engineering tracker. **A proposed feature is not a working feature.** The initial alpha is not build/device validated.
+A proposed feature is not a working feature. Android is the only target until it is stable. CI compilation does not establish device functionality.
 
-## Core foundation
-- [x] Typed per-provider wake phrases and offline Vosk recognition source (needs device testing)
-- [x] One-turn Claude/OpenAI/Gemini text adapters and Android TTS source (needs API testing)
-- [x] Android Keystore key encryption source (needs security testing)
-- [ ] Consumer Copilot API integration (no supported equivalent confirmed)
-- [ ] Reliable continuous locked-screen operation, battery benchmarking, headset routing
+## Core voice and AI (source implemented, device validation still required)
+- [x] Per-provider wake phrases, Vosk offline recognition, microphone diagnostics and sound cues
+- [x] Claude, ChatGPT and Gemini one-turn adapters; Android text-to-speech
+- [x] CoffeeTalk authenticated AI assistant connection and model discovery (experimental; retained as an AI provider, not as a coffee specialty tool)
+- [x] Android Keystore API key storage and signed CI APK artifact workflow
+- [x] GitHub Releases update checker endpoint correction (release behavior unverified)
+- [x] Runtime theme palette selection and saved preference (accessibility validation pending)
+- [x] Privacy disclosure panel (full privacy dashboard not implemented)
 
-## Smarter conversation
-- [x] In-memory bounded conversation context *data model only*
-- [x] Pure Pip command parser: stop, time, ask provider, switch, roundtable *not wired to speech service*
-- [ ] Continuous conversation and context injection into provider APIs
-- [ ] Voice barge-in / interruption, wake sensitivity controls, multilingual model selection
-- [ ] Per-provider TTS voice and whisper mode
+## Voice and conversations
+- [ ] Multi-turn context injection and encrypted searchable conversation history
+- [ ] Voice barge-in/interruption, wake sensitivity and multilingual offline models
+- [ ] Per-provider TTS voice selection and whisper mode
+- [ ] Reliable locked-screen operation and battery profiles
 
-## Multi-AI
-- [x] Persona presets *data model only*
-- [ ] Cross-provider context handoff, roundtable request orchestration and comparison UI
-- [ ] Debate mode with cost/round limits, task-based smart routing
+## AI orchestration
+- [ ] AI Roundtable and cross-provider context handoff
+- [ ] Debate mode with limits, comparison interface and task-based smart routing
+- [ ] Personas in live requests and usage/cost metering with warnings
+- [ ] Supported consumer Copilot API integration if available
 
-## Android integrations
-- [ ] Lock-screen conversation UI, Bluetooth headset routing, Android Auto (policy-dependent)
-- [ ] Wear OS companion, Quick Settings tile, widget, notification pause/resume
-- [ ] Share sheet, clipboard integration, battery profiles
+## Android experiences
+- [ ] Bluetooth headset/microphone routing
+- [ ] Lock-screen conversation UI and notification pause/resume
+- [ ] Quick Settings tile, widget, share sheet and clipboard integration
+- [ ] Wear OS companion and Android Auto where platform rules permit
+- [ ] Pip state animations and polished full-app theme coverage
 
 ## Privacy
-- [x] Privacy dashboard state model *not connected to real events*
-- [x] In-memory conversation buffer with clear operation
-- [x] Token cost estimate function with user-supplied rates
-- [ ] Actual privacy dashboard, encrypted persistent searchable history, export/delete/incognito UX
-- [ ] Offline-only command handling in service, provider usage metering and warnings
-
-## Pip and themes
-- [x] Cosmic UI colors and generated mascot asset
-- [x] Theme palette definitions for Cosmic, Coffee Shop, Radio Shack, Minimal and OLED Black *not selectable yet*
-- [ ] Pip state animations and theme picker
-
-## Specialty extensions
-- [x] Offline wavelength/frequency and Maidenhead grid calculations *not wired to UI*
-- [x] Radio and coffee persona prompt presets *not wired to AI*
-- [ ] Amateur radio study and band-plan references, phonetic practice, APRS help
-- [ ] Highbridge/Meshtastic read/compose with explicit confirmation before transmitting
-- [ ] Coffee roast notes, cupping, inventory and voice logging
+- [ ] Actual privacy dashboard linked to events
+- [ ] Encrypted persistent history, search, export, deletion and real incognito mode
+- [ ] Offline-only command handling and provider data disclosures
 
 ## Quality gates
-- [ ] Android CI green, instrumented tests, accessibility audit, security review
-- [ ] Galaxy S26 Ultra field tests, reproducible release APK
+- [ ] Android CI and instrumented tests, accessibility and security audit
+- [ ] Galaxy S26 Ultra field tests, including Bluetooth and battery behavior
+- [ ] Resolve any 16 KB native-library alignment issues
+- [ ] Signed release APK and in-place upgrade validation
+
+## Excluded from scope at user request
+- Amateur radio calculators, study aids, band plans, APRS, and phonetic practice
+- Highbridge and Meshtastic integrations
+- Coffee roast notes, timer, cupping, inventory, and voice logging
