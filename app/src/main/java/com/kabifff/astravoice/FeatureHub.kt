@@ -46,10 +46,6 @@ import java.util.Locale
    Text("Reference calculations only; verify current local band plans.", style = MaterialTheme.typography.bodySmall)
   } }
   Spacer(Modifier.height(12.dp))
-  PhoneticPracticeCard()
-  Spacer(Modifier.height(12.dp))
-  RoastTimerCard()
-  Spacer(Modifier.height(12.dp))
   ElevatedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
    Text("Coffee roast notes", style = MaterialTheme.typography.titleLarge)
    OutlinedTextField(roast, { roast = it }, label = { Text("Roast or batch name") }, modifier = Modifier.fillMaxWidth())
