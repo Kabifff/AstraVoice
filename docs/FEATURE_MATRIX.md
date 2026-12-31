@@ -3,33 +3,51 @@
 A proposed feature is not a working feature. Android is the only target until it is stable. CI compilation does not establish device functionality.
 
 ## Implemented in source; device validation still required
-- [x] Typed wake phrases, Vosk offline recognizer, microphone diagnostics and sounds
+- [x] Typed per-provider wake phrases, Vosk offline recognition, microphone diagnostics and sound cues
 - [x] Claude, ChatGPT and Gemini one-turn adapters; Android text-to-speech
-- [x] CoffeeTalk local authenticated client, model discovery and voice routing (device integration remains experimental)
-- [x] Encrypted API key storage and signed CI APK artifact workflow
-- [x] GitHub Releases update checker endpoint correction (published release behavior not yet tested)
-- [x] FeatureHub accessible from main dashboard: radio wavelength and Maidenhead calculations, local roast notes, deletion and privacy preference controls
-- [x] Saved theme palette selection applied to dashboard at runtime (visual and accessibility validation pending)
+- [x] CoffeeTalk authenticated on-phone AI client, model discovery and voice routing (experimental)
+- [x] Android Keystore API key storage and signed CI APK artifact workflow
+- [x] GitHub Releases update checker endpoint correction (release behavior unverified)
+- [x] Dashboard radio wavelength and Maidenhead calculations
+- [x] Local coffee roast notes and delete controls
+- [x] Runtime theme palette selection and saved preference (device accessibility validation pending)
+- [x] Privacy disclosure panel (full privacy dashboard not implemented)
 
-## Conversation and AI
-- [ ] Multi-turn context injection and encrypted searchable history
-- [ ] Voice interruption, multilingual models, per-provider TTS voices and whisper mode
-- [ ] AI Roundtable, debate, task-based routing, cost warnings and personas in live requests
-- [ ] Supported Copilot integration (consumer voice API not established)
+## Voice and conversations
+- [ ] Multi-turn context injection and encrypted searchable conversation history
+- [ ] Voice barge-in/interruption, wake sensitivity and multilingual offline models
+- [ ] Per-provider TTS voice selection and whisper mode
+- [ ] Reliable locked-screen operation and battery profiles
+
+## AI orchestration
+- [ ] AI Roundtable and cross-provider context handoff
+- [ ] Debate mode with limits, comparison interface and task-based smart routing
+- [ ] Personas in live requests and usage/cost metering with warnings
+- [ ] Supported consumer Copilot API integration if available
 
 ## Android experiences
-- [ ] Bluetooth headset routing, reliable lock-screen listening and battery profiles
-- [ ] Quick Settings tile, widget, share sheet, clipboard and notification pause/resume
-- [ ] Wear OS and Android Auto integrations where platform rules permit
-- [ ] Pip animations and polished full-app theme coverage
+- [ ] Bluetooth headset/microphone routing
+- [ ] Lock-screen conversation UI and notification pause/resume
+- [ ] Quick Settings tile, widget, share sheet and clipboard integration
+- [ ] Wear OS companion and Android Auto where platform rules permit
+- [ ] Pip state animations and polished full-app theme coverage
+
+## Privacy
+- [ ] Actual privacy dashboard linked to events
+- [ ] Encrypted persistent history, search, export, deletion and real incognito mode
+- [ ] Offline-only command handling and provider data disclosures
 
 ## Specialty tools
-- [ ] Radio study aids and phonetic practice
-- [ ] Highbridge/Meshtastic integration with explicit confirmation before transmitting
-- [ ] Coffee roast timers, cupping, inventory and voice logging
+- [ ] Amateur radio study aids, current band-plan references and APRS help (excluding phonetic alphabet practice)
+- [ ] Highbridge/Meshtastic read/compose with explicit confirmation before transmitting
+- [ ] Coffee cupping, inventory and voice logging (excluding roast timer)
 
 ## Quality gates
-- [ ] CI green on this pull request and instrumented tests
-- [ ] Security and accessibility review, device field tests on Galaxy S26 Ultra
-- [ ] Fix any remaining 16 KB native library alignment warnings
-- [ ] Signed release APK validated for in-place upgrades
+- [ ] Android CI and instrumented tests, accessibility and security audit
+- [ ] Galaxy S26 Ultra field tests, including Bluetooth and battery behavior
+- [ ] Resolve any 16 KB native-library alignment issues
+- [ ] Signed release APK and in-place upgrade validation
+
+## Removed at user request
+- [x] Phonetic alphabet feature removed
+- [x] Coffee roast timer removed
