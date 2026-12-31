@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.kabifff.astravoice.features.Themes
 import java.io.File
 import java.util.zip.ZipInputStream
 
@@ -89,66 +90,73 @@ class MainActivity : ComponentActivity() {
  }
  override fun onCreate(savedInstanceState: Bundle?) {
   super.onCreate(savedInstanceState)
-  window.statusBarColor = android.graphics.Color.rgb(16, 13, 36)
-  window.navigationBarColor = android.graphics.Color.rgb(16, 13, 36)
   runCatching { ModelInstall.recover(filesDir) }
    .onSuccess { if (File(it, "am").isDirectory) modelStatus.value = "Offline model ready" }
    .onFailure { modelStatus.value = "Recovery failed: ${it.message}" }
   val prefs = getSharedPreferences("settings", MODE_PRIVATE)
   val vault = SecureKeys(this)
   @Suppress("DEPRECATION") val version = packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown"
-  val cosmic = darkColorScheme(primary = Color(0xFFBBA6FF), secondary = Color(0xFF67E8F9), background = Color(0xFF100D24), surface = Color(0xFF211B3C), onBackground = Color.White, onSurface = Color.White)
-  setContent { MaterialTheme(colorScheme = cosmic) {
-   Column(Modifier.fillMaxSize().background(Color(0xFF100D24)).verticalScroll(rememberScrollState()).padding(20.dp)) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-     Image(painterResource(R.drawable.astravoice_icon), contentDescription = "Pip the AstraVoice astronaut", modifier = Modifier.size(92.dp))
-     Spacer(Modifier.width(14.dp))
-     Column { Text("AstraVoice ✦", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold); Text("Your cosmic companion", color = Color(0xFF67E8F9)); Text("Version $version", style = MaterialTheme.typography.labelMedium) }
-    }
-    Spacer(Modifier.height(18.dp))
-    ElevatedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
-     Text("✦ Listening station", style = MaterialTheme.typography.titleLarge)
-     Text(modelStatus.value); Text(listeningStatus.value, color = Color(0xFF67E8F9))
-     Spacer(Modifier.height(8.dp))
-     Button(onClick = { picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }) { Text("Import offline speech model") }
-     Row { Button(onClick = { start() }) { Text("Start listening") }; Spacer(Modifier.width(8.dp)); OutlinedButton(onClick = { stopService(Intent(this@MainActivity, ListeningService::class.java)); listeningStatus.value = "Stopped" }) { Text("Stop") } }
-    } }
-    Spacer(Modifier.height(12.dp))
-    DiagnosticsPanel()
-    Spacer(Modifier.height(12.dp))
-    ElevatedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
-     Text("✦ Updates", style = MaterialTheme.typography.titleLarge)
-     Text(updateStatus.value)
-     Row { Button(onClick = { checkUpdates() }) { Text("Check for updates") }; Spacer(Modifier.width(8.dp)); if (release.value != null) OutlinedButton(onClick = { installUpdate(release.value!!) }) { Text("Download update") } }
-     Text("Uses published GitHub Releases only. Android will ask you to approve installation.", style = MaterialTheme.typography.bodySmall)
-    } }
-    Spacer(Modifier.height(18.dp))
-    Text("✦ Assistant wake phrases", style = MaterialTheme.typography.titleLarge)
-    CoffeeTalkSettingsCard()
-    val names = listOf("Claude", "Copilot", "Gemini", "ChatGPT")
-    val defaults = listOf("Computer", "Hey Copilot", "Hey Gemini", "Hey GPT")
-    names.forEachIndexed { index, name ->
-     var wake by remember { mutableStateOf(prefs.getString(name, defaults[index]) ?: defaults[index]) }
-     var model by remember { mutableStateOf(prefs.getString("model_$name", "") ?: "") }
-     var secret by remember { mutableStateOf("") }
-     var saved by remember { mutableStateOf(vault.exists(name)) }
-     var feedback by remember { mutableStateOf("") }
-     ElevatedCard(Modifier.fillMaxWidth().padding(vertical = 7.dp)) { Column(Modifier.padding(16.dp)) {
-      Text("✦ $name", style = MaterialTheme.typography.titleLarge)
-      OutlinedTextField(wake, { wake = it }, label = { Text("Custom wake phrase") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-      TextButton(onClick = { if (wake.isBlank()) feedback = "Phrase cannot be empty" else { prefs.edit().putString(name, wake.trim()).apply(); feedback = "Saved: ${wake.trim()}" } }) { Text("Save wake phrase") }
-      if (feedback.isNotEmpty()) Text(feedback, color = Color(0xFF67E8F9))
-      if (name != "Copilot") {
-       OutlinedTextField(model, { model = it; prefs.edit().putString("model_$name", it.trim()).apply() }, label = { Text("API model ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-       OutlinedTextField(secret, { secret = it }, label = { Text("API key") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
-       Row { Button(onClick = { if (secret.isNotBlank()) { vault.put(name, secret.trim()); secret = ""; saved = true } }) { Text("Save key") }; TextButton(onClick = { vault.put(name, ""); secret = ""; saved = false }) { Text("Delete key") } }
-       Text(if (saved) "Encrypted key saved" else "No key saved")
-      } else Text("Copilot voice API connection is not yet implemented.")
+  setContent {
+   var selectedTheme by remember { mutableStateOf(prefs.getString("theme", "Cosmic") ?: "Cosmic") }
+   val palette = Themes.palettes.firstOrNull { it.id == selectedTheme } ?: Themes.palettes.first()
+   val bg = Color(palette.background)
+   val accent = Color(palette.accent)
+   val scheme = darkColorScheme(primary = Color(palette.primary), secondary = accent, background = bg, surface = bg, onBackground = Color.White, onSurface = Color.White)
+   MaterialTheme(colorScheme = scheme) {
+    Column(Modifier.fillMaxSize().background(bg).verticalScroll(rememberScrollState()).padding(20.dp)) {
+     Row(verticalAlignment = Alignment.CenterVertically) {
+      Image(painterResource(R.drawable.astravoice_icon), contentDescription = "Pip the AstraVoice astronaut", modifier = Modifier.size(92.dp))
+      Spacer(Modifier.width(14.dp))
+      Column { Text("AstraVoice ✦", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold); Text("Your cosmic companion", color = accent); Text("Version $version", style = MaterialTheme.typography.labelMedium) }
+     }
+     Spacer(Modifier.height(18.dp))
+     ElevatedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
+      Text("✦ Listening station", style = MaterialTheme.typography.titleLarge)
+      Text(modelStatus.value); Text(listeningStatus.value, color = accent)
+      Spacer(Modifier.height(8.dp))
+      Button(onClick = { picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }) { Text("Import offline speech model") }
+      Row { Button(onClick = { start() }) { Text("Start listening") }; Spacer(Modifier.width(8.dp)); OutlinedButton(onClick = { stopService(Intent(this@MainActivity, ListeningService::class.java)); listeningStatus.value = "Stopped" }) { Text("Stop") } }
      } }
+     Spacer(Modifier.height(12.dp))
+     DiagnosticsPanel()
+     Spacer(Modifier.height(12.dp))
+     ElevatedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
+      Text("✦ Updates", style = MaterialTheme.typography.titleLarge)
+      Text(updateStatus.value)
+      Row { Button(onClick = { checkUpdates() }) { Text("Check for updates") }; Spacer(Modifier.width(8.dp)); if (release.value != null) OutlinedButton(onClick = { installUpdate(release.value!!) }) { Text("Download update") } }
+      Text("Uses published GitHub Releases only. Android will ask you to approve installation.", style = MaterialTheme.typography.bodySmall)
+     } }
+     Spacer(Modifier.height(18.dp))
+     Text("✦ Tools and preferences", style = MaterialTheme.typography.titleLarge)
+     FeatureHub(onThemeSelected = { selectedTheme = it })
+     Spacer(Modifier.height(18.dp))
+     Text("✦ Assistant wake phrases", style = MaterialTheme.typography.titleLarge)
+     CoffeeTalkSettingsCard()
+     val names = listOf("Claude", "Copilot", "Gemini", "ChatGPT")
+     val defaults = listOf("Computer", "Hey Copilot", "Hey Gemini", "Hey GPT")
+     names.forEachIndexed { index, name ->
+      var wake by remember { mutableStateOf(prefs.getString(name, defaults[index]) ?: defaults[index]) }
+      var model by remember { mutableStateOf(prefs.getString("model_$name", "") ?: "") }
+      var secret by remember { mutableStateOf("") }
+      var saved by remember { mutableStateOf(vault.exists(name)) }
+      var feedback by remember { mutableStateOf("") }
+      ElevatedCard(Modifier.fillMaxWidth().padding(vertical = 7.dp)) { Column(Modifier.padding(16.dp)) {
+       Text("✦ $name", style = MaterialTheme.typography.titleLarge)
+       OutlinedTextField(wake, { wake = it }, label = { Text("Custom wake phrase") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+       TextButton(onClick = { if (wake.isBlank()) feedback = "Phrase cannot be empty" else { prefs.edit().putString(name, wake.trim()).apply(); feedback = "Saved: ${wake.trim()}" } }) { Text("Save wake phrase") }
+       if (feedback.isNotEmpty()) Text(feedback, color = accent)
+       if (name != "Copilot") {
+        OutlinedTextField(model, { model = it; prefs.edit().putString("model_$name", it.trim()).apply() }, label = { Text("API model ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(secret, { secret = it }, label = { Text("API key") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+        Row { Button(onClick = { if (secret.isNotBlank()) { vault.put(name, secret.trim()); secret = ""; saved = true } }) { Text("Save key") }; TextButton(onClick = { vault.put(name, ""); secret = ""; saved = false }) { Text("Delete key") } }
+        Text(if (saved) "Encrypted key saved" else "No key saved")
+       } else Text("Copilot voice API connection is not yet implemented.")
+      } }
+     }
+     Text("Experimental alpha. Microphone diagnostics and release updates require device testing.")
     }
-    Text("Experimental alpha. Microphone diagnostics and release updates require device testing.")
    }
-  } }
+  }
   checkUpdates()
  }
 }
