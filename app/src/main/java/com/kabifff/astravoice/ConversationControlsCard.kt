@@ -7,16 +7,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.kabifff.astravoice.features.ConversationSessions
 
-/** Local, in-memory conversation controls. Not connected to live AI requests yet. */
-@Composable fun ConversationControlsCard(sessions: ConversationSessions) {
+/** Controls the same ephemeral memory used by ListeningService. */
+@Composable fun ConversationControlsCard(@Suppress("UNUSED_PARAMETER") sessions: ConversationSessions) {
+ val live = LiveConversationMemory.sessions
  val providers = listOf("CoffeeTalk", "Claude", "ChatGPT", "Gemini")
  var selected by remember { mutableStateOf(providers.first()) }
  var revision by remember { mutableIntStateOf(0) }
  var status by remember { mutableStateOf("") }
- val history = remember(selected, revision) { sessions.history(selected) }
+ val history = remember(selected, revision) { live.history(selected) }
  ElevatedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
   Text("Conversation controls", style = MaterialTheme.typography.titleLarge)
-  Text("Experimental in-memory sessions. Live AI replies are not yet added to this history. No transcripts are saved to disk.", style = MaterialTheme.typography.bodySmall)
+  Text("Live AI replies are kept only in memory while this app process runs. No transcripts are saved to disk.", style = MaterialTheme.typography.bodySmall)
   Text("Assistant: $selected")
   providers.forEach { name ->
    Row {
@@ -27,8 +28,8 @@ import com.kabifff.astravoice.features.ConversationSessions
   Text("Turns in session: ${history.size}")
   TextButton(onClick = { revision++; status = "Refreshed" }) { Text("Refresh session") }
   Row {
-   TextButton(onClick = { sessions.clear(selected); revision++; status = "$selected session cleared" }) { Text("Clear selected") }
-   TextButton(onClick = { sessions.clear(); revision++; status = "All sessions cleared" }) { Text("Clear all") }
+   TextButton(onClick = { live.clear(selected); revision++; status = "$selected session cleared" }) { Text("Clear selected") }
+   TextButton(onClick = { live.clear(); revision++; status = "All sessions cleared" }) { Text("Clear all") }
   }
   if (status.isNotBlank()) Text(status, color = MaterialTheme.colorScheme.secondary)
  } }
