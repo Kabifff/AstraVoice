@@ -39,8 +39,11 @@ class ListeningService: Service() {
   if (!coffeeDirect()) { coffeeHandoff=text; status("CoffeeTalk ready. Tap Open CoffeeTalk in notification"); return }
   busy=true; coffeeHandoff=null; status("Asking CoffeeTalk locally")
   Thread {
-   val answer = try { CoffeeTalkLocalClient.ask(this,text) }
-   catch(e:Exception) { SoundFeedback.play("CoffeeTalk",false); VoiceDiagnostics.write(this,error=e.message ?: "CoffeeTalk request failed"); "CoffeeTalk error: ${e.message?.take(120)}" }
+   val answer = try {
+    val result = CoffeeTalkLocalClient.ask(this, LiveConversationMemory.prompt("CoffeeTalk",text))
+    LiveConversationMemory.record("CoffeeTalk",text,result)
+    result
+   } catch(e:Exception) { SoundFeedback.play("CoffeeTalk",false); VoiceDiagnostics.write(this,error=e.message ?: "CoffeeTalk request failed"); "CoffeeTalk error: ${e.message?.take(120)}" }
    speak(answer)
   }.start()
  }
@@ -94,8 +97,11 @@ class ListeningService: Service() {
   if(key.isNullOrBlank() || model.isBlank()) { SoundFeedback.play(name,false); speak("Configure $name credentials and model."); return }
   busy=true; status("Contacting $name")
   Thread {
-   val answer=try { AiClient.ask(name,model,key,question) }
-   catch(e:Exception) { SoundFeedback.play(name,false); VoiceDiagnostics.write(this,error=e.message ?: "AI request failed"); "Request failed: ${e.message?.take(80)}" }
+   val answer=try {
+    val result = AiClient.ask(name,model,key,LiveConversationMemory.prompt(name,question))
+    LiveConversationMemory.record(name,question,result)
+    result
+   } catch(e:Exception) { SoundFeedback.play(name,false); VoiceDiagnostics.write(this,error=e.message ?: "AI request failed"); "Request failed: ${e.message?.take(80)}" }
    speak(answer)
   }.start()
  }

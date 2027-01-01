@@ -24,10 +24,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.kabifff.astravoice.features.Themes
+import com.kabifff.astravoice.features.ConversationSessions
 import java.io.File
 import java.util.zip.ZipInputStream
 
 class MainActivity : ComponentActivity() {
+ private val sessions = ConversationSessions()
  private val modelStatus = mutableStateOf("Offline model not installed")
  private val listeningStatus = mutableStateOf("Not listening")
  private val updateStatus = mutableStateOf("Check GitHub Releases for updates")
@@ -119,6 +121,8 @@ class MainActivity : ComponentActivity() {
      } }
      Spacer(Modifier.height(12.dp))
      DiagnosticsPanel()
+     Spacer(Modifier.height(12.dp))
+     ConversationControlsCard(sessions)
      Spacer(Modifier.height(12.dp))
      ElevatedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
       Text("✦ Updates", style = MaterialTheme.typography.titleLarge)
