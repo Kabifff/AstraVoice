@@ -1,6 +1,7 @@
 package com.kabifff.astravoice
 
 import android.content.Context
+import com.kabifff.astravoice.features.PipMood
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -11,7 +12,7 @@ import kotlinx.coroutines.flow.update
  */
 object VoiceDiagnostics {
     data class Snapshot(
-        val running: Boolean = false, val state: String = "Stopped", val source: String = "", val level: Int = 0,
+        val running: Boolean = false, val paused: Boolean = false, val mood: PipMood = PipMood.SLEEPING, val state: String = "Stopped", val source: String = "", val level: Int = 0,
         val words: String = "", val wake: String = "", val error: String = "", val reply: String = "", val route: String = "",
     )
 

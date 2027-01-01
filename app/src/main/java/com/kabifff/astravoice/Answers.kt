@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.kabifff.astravoice.features.Assistants
 import com.kabifff.astravoice.features.Persona
+import com.kabifff.astravoice.features.ReplyMode
 import com.kabifff.astravoice.features.Routing
 import com.kabifff.astravoice.features.Tokens
 import com.kabifff.astravoice.features.Turn
@@ -23,7 +24,8 @@ object Answers {
     fun ask(context: Context, assistant: String, question: String): String {
         val session = LiveConversationMemory.begin(assistant, VoiceSettings.contextTurns(context))
         val system = Persona.system(STYLE, VoiceSettings.persona(context, assistant), VoiceSettings.customPersona(context, assistant))
-        val answer = send(context, assistant, question.take(4000), session.history, system, VoiceSettings.replyTokens(context)).text
+        val brief = if (VoiceSettings.replyMode(context) == ReplyMode.WHISPER) "$system\n\n${ReplyMode.BRIEF}" else system
+        val answer = send(context, assistant, question.take(4000), session.history, brief, VoiceSettings.replyTokens(context)).text
         if (LiveConversationMemory.record(session, question, answer)) {
             // A full disk shouldn't cost the user the answer they are waiting for.
             runCatching { SavedConversations.save(context, assistant, question, answer) }

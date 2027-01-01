@@ -10,7 +10,7 @@ val ciVersionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.let { 100
 android {
  namespace = "com.kabifff.astravoice"
  compileSdk = 36
- defaultConfig { applicationId = "com.kabifff.astravoice"; minSdk = 29; targetSdk = 35; versionCode = ciVersionCode; versionName = "0.3.0-alpha"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+ defaultConfig { applicationId = "com.kabifff.astravoice"; minSdk = 29; targetSdk = 35; versionCode = ciVersionCode; versionName = "0.4.0-alpha"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  buildFeatures { compose = true }
  signingConfigs {

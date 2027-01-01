@@ -58,6 +58,22 @@ object WakeMatcher {
         wakes.mapNotNull { (id, wake) -> match(heard, wake, sensitivity)?.let { id to it } }
             .minWithOrNull(compareBy({ it.second.edits }, { -it.second.wakeLength }))
 
+    private val stops = setOf("stop", "be quiet", "quiet", "thats enough", "enough")
+
+    /**
+     * True when unfinished recognition ends with Pip's phrase and a word like "stop". Only the end counts and the phrase must
+     * be complete, because while a reply plays the microphone also hears the reply.
+     */
+    fun interrupts(partial: String, pipWake: String): Boolean {
+        val words = normalize(partial).split(' ').filter { it.isNotEmpty() }
+        val wake = normalize(pipWake).split(' ').filter { it.isNotEmpty() }
+        return stops.any { stop ->
+            val count = stop.count { it == ' ' } + 1
+            words.size > count && words.takeLast(count).joinToString(" ") == stop &&
+                words.dropLast(count).takeLast(wake.size).let { said -> said.size == wake.size && distance(said.joinToString(""), wake.joinToString("")) <= 1 }
+        }
+    }
+
     /** The assistant already using a phrase that would be confused with [wake], if any. */
     fun conflict(id: String, wake: String, others: Map<String, String>, sensitivity: WakeSensitivity): String? =
         others.entries.firstOrNull { (other, phrase) ->

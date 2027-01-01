@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_background" android:gravity="center_vertical" android:orientation="horizontal" android:paddingStart="12dp" android:paddingEnd="8dp">
+    <ImageView android:layout_width="40dp" android:layout_height="40dp" android:contentDescription="@string/app_name" android:src="@drawable/astravoice_icon"/>
+    <TextView android:id="@+id/widget_state" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+        android:paddingStart="10dp" android:paddingEnd="6dp" android:text="@string/widget_idle" android:textColor="#FFFFFF" android:textSize="14sp"/>
+    <Button android:id="@+id/widget_pause" style="?android:attr/borderlessButtonStyle" android:layout_width="wrap_content" android:layout_height="48dp" android:minWidth="48dp"
+        android:text="@string/widget_pause" android:textAllCaps="false" android:textColor="#BBA6FF" android:visibility="gone"/>
+    <Button android:id="@+id/widget_toggle" style="?android:attr/borderlessButtonStyle" android:layout_width="wrap_content" android:layout_height="48dp" android:minWidth="48dp"
+        android:text="@string/widget_start" android:textAllCaps="false" android:textColor="#67E8F9"/>
+</LinearLayout>

@@ -135,6 +135,8 @@ object AiProtocol {
 }
 
 object AiClient {
+    const val OFFLINE = "There's no internet connection."
+
     fun ask(request: AiRequest): AiReply {
         val body = send(request.provider, AiProtocol.request(request), 90_000)
         val tokens = AiProtocol.tokens(request.provider, body)
@@ -151,7 +153,7 @@ object AiClient {
             AiProtocol.retryAfter(reply.code, reply.retryAfterSeconds)?.let { Thread.sleep(it); reply = once() }
             check(reply.code in 200..299) { AiProtocol.failure(provider, reply.code, reply.body) }
             return reply.body
-        } catch (_: UnknownHostException) { throw IllegalStateException("There's no internet connection.")
+        } catch (_: UnknownHostException) { throw IllegalStateException(OFFLINE)
         } catch (_: SocketTimeoutException) { throw IllegalStateException("$provider took too long to answer.")
         } catch (_: IOException) { throw IllegalStateException("The connection to $provider failed.") }
     }

@@ -1,7 +1,9 @@
 package com.kabifff.astravoice
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
@@ -9,6 +11,9 @@ import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import android.widget.FrameLayout
+import android.widget.RemoteViews
+import android.widget.TextView
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -20,6 +25,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import com.kabifff.astravoice.features.Assistants
 import com.kabifff.astravoice.features.Limits
+import com.kabifff.astravoice.features.PipMood
 import com.kabifff.astravoice.features.WakeMatcher
 import com.kabifff.astravoice.features.WakeSensitivity
 import okhttp3.mockwebserver.Dispatcher
@@ -190,6 +196,7 @@ class DeviceTest {
                 return when {
                     request.path == "/api/status" -> MockResponse().setBody("""{"name":"CoffeeTalk"}""")
                     request.path == "/api/tags" -> MockResponse().setBody("""{"models":[{"name":"tiny","model":"tiny"}]}""")
+                    "story" in body.substringAfterLast("content") -> MockResponse().setBody("""{"message":{"content":"${"Once upon a time a small robot looked at the stars. ".repeat(30)}"}}""")
                     "weather" in body.substringAfterLast("content") -> MockResponse().setResponseCode(502).setBody("""{"error":"out of memory"}""")
                     else -> MockResponse().setBody("""{"message":{"role":"assistant","content":"The moon is made of rock."},"done":true}""")
                 }
@@ -199,6 +206,86 @@ class DeviceTest {
         try { use() } finally { server.shutdown(); config.direct = false; SavedConversations.deleteAll(context) }
     }
 
+    /** Feeds clips to the service as if they were spoken, with silence in between. */
+    private fun play(queue: LinkedBlockingQueue<ShortArray>): (() -> android.media.AudioDeviceInfo?, () -> Boolean) -> AudioInput = { _, running -> AudioInput { events ->
+        events.opened("Test audio")
+        while (running()) {
+            val clip = queue.poll() ?: ShortArray(1600)
+            (clip + if (clip.size > 1600) ShortArray(24_000) else ShortArray(0)).toList().chunked(1600).forEach { part ->
+                if (!running()) return@AudioInput
+                val bytes = ByteArray(part.size * 2) { i -> (part[i / 2].toInt() shr (8 * (i % 2))).toByte() }
+                events.level(Microphone.level(bytes, bytes.size), false)
+                events.audio(bytes, bytes.size)
+                Thread.sleep(20)
+            }
+        }
+    } }
+
+    /** Pause, resume, interrupting a long reply, and the battery-saving filter, in one session. */
+    @Test fun pausesResumesAndStopsAReplyByVoice() = withVoice { say ->
+        installModel()
+        val ask = say("Hey CoffeeTalk, tell me a long story."); val stop = say("Hey Pip, stop.")
+        val queue = LinkedBlockingQueue<ShortArray>()
+        val input = ListeningService.input; val headphones = ListeningService.headphones
+        VoiceSettings.setInterruptible(context, true); VoiceSettings.setSavesBattery(context, true)
+        withCoffeeTalk {
+            ListeningService.input = play(queue); ListeningService.headphones = { true }
+            try {
+                ListeningService.start(context)
+                waitFor("listening", 60) { VoiceDiagnostics.snapshot.value.state.startsWith("Listening") }
+                ListeningService.control(context, ListeningService.PAUSE).send()
+                waitFor("pause") { VoiceDiagnostics.snapshot.value.paused }
+                queue.add(ask); Thread.sleep(3_000)
+                assertEquals("nothing may be heard while paused", "", VoiceDiagnostics.snapshot.value.words)
+                queue.clear()
+                ListeningService.control(context, ListeningService.RESUME).send()
+                waitFor("resume") { VoiceDiagnostics.snapshot.value.let { !it.paused && it.state.startsWith("Listening") } }
+                queue.add(ask)
+                waitFor("the long reply", 60) { VoiceDiagnostics.snapshot.value.mood == PipMood.SPEAKING }
+                queue.add(stop)
+                waitFor("the reply to stop", 12) { VoiceDiagnostics.snapshot.value.state.startsWith("Listening") }
+                evidence("interrupt.txt", "stopped by: ${VoiceDiagnostics.snapshot.value.words}")
+            } finally {
+                ListeningService.input = input; ListeningService.headphones = headphones
+                VoiceSettings.setInterruptible(context, false); VoiceSettings.setSavesBattery(context, false)
+            }
+        }
+    }
+
+    @Test fun sharedTextWaitsForTheUser() {
+        withCoffeeTalk {
+            app.activityRule.scenario.onActivity { it.startActivity(Intent(Intent.ACTION_SEND).setClass(it, MainActivity::class.java).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Shared words")) }
+            app.activityRule.scenario.recreate()
+            app.waitUntil(10_000) { app.onAllNodesWithText("Shared words").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals("nothing may be sent without a tap", "", TypedQuestion.state.value.question)
+            app.onNodeWithText("Ask").performScrollTo().performClick()
+            app.waitUntil(20_000) { app.onAllNodesWithText("The moon is made of rock.").fetchSemanticsNodes().isNotEmpty() }
+            screenshot("typed-question")
+        }
+    }
+
+    @Test fun startingFromTheTileOrWidget() {
+        installModel()
+        val info = context.packageManager.getActivityInfo(ComponentName(context, StartListeningActivity::class.java), 0)
+        assertFalse("other apps must not be able to start the microphone", info.exported)
+        StartListeningActivity.pending(context).send()
+        waitFor("listening", 60) { VoiceDiagnostics.snapshot.value.let { it.running && it.state.startsWith("Listening") } }
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val view = RemoteViews(context.packageName, R.layout.widget_listening).apply(context, FrameLayout(context))
+            assertEquals("Not listening", view.findViewById<TextView>(R.id.widget_state).text.toString())
+            ListeningWidget.refresh(context)
+        }
+    }
+
+    @Test fun updatesMustBeNewerAndOurs() {
+        val own = File(context.packageCodePath)
+        val message = runCatching { UpdateManager.verify(context.packageManager, context.packageName, own) }.exceptionOrNull()?.message.orEmpty()
+        assertTrue(message, message.contains("isn't newer"))
+        assertTrue(runCatching { UpdateManager.verify(context.packageManager, "android", own) }.exceptionOrNull()!!.message!!.contains("different app"))
+        val junk = File(context.cacheDir, "junk.apk").apply { writeText("not an app") }
+        assertTrue(runCatching { UpdateManager.verify(context.packageManager, context.packageName, junk) }.exceptionOrNull()!!.message!!.contains("isn't a working app"))
+    }
+
     /** The whole loop with real parts: spoken audio, offline recognition, a request, a spoken reply, listening again. */
     @Test fun answersByVoiceAndRecoversFromFailure() = withVoice { say ->
         installModel()
@@ -206,19 +293,7 @@ class DeviceTest {
         val queue = LinkedBlockingQueue<ShortArray>()
         val original = ListeningService.input
         withCoffeeTalk {
-            ListeningService.input = { running -> AudioInput { events ->
-                events.opened("Test audio")
-                while (running()) {
-                    val clip = queue.poll() ?: ShortArray(1600)
-                    (clip + if (clip.size > 1600) ShortArray(24_000) else ShortArray(0)).toList().chunked(1600).forEach { part ->
-                        if (!running()) return@AudioInput
-                        val bytes = ByteArray(part.size * 2) { i -> (part[i / 2].toInt() shr (8 * (i % 2))).toByte() }
-                        events.level(Microphone.level(bytes, bytes.size), false)
-                        events.audio(bytes, bytes.size)
-                        Thread.sleep(20)
-                    }
-                }
-            } }
+            ListeningService.input = play(queue)
             try {
                 val log = StringBuilder()
                 ListeningService.start(context)

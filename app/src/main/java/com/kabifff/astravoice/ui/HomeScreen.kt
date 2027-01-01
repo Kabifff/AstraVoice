@@ -1,6 +1,5 @@
 package com.kabifff.astravoice.ui
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -22,10 +21,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.kabifff.astravoice.R
+import com.kabifff.astravoice.ListeningService
 import com.kabifff.astravoice.Usage
 import com.kabifff.astravoice.VoiceDiagnostics
 import com.kabifff.astravoice.VoiceSettings
@@ -33,7 +31,7 @@ import com.kabifff.astravoice.features.Assistants
 
 @Composable
 fun Header(version: String) = Row(verticalAlignment = Alignment.CenterVertically) {
-    Image(painterResource(R.drawable.astravoice_icon), "Pip the astronaut", Modifier.size(80.dp))
+    PipFace(Modifier.size(88.dp))
     Spacer(Modifier.width(14.dp))
     Column {
         Text("AstraVoice", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
@@ -50,16 +48,19 @@ fun ListeningCard(modelReady: Boolean, modelStatus: String, notice: String, onIm
         Text(if (live.running) live.state else "Not listening", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.titleMedium)
         if (notice.isNotBlank()) Feedback(notice, problem = true)
         if (live.error.isNotBlank()) Feedback(live.error, problem = true)
-        if (live.running) {
+        if (live.running && !live.paused) {
             LinearProgressIndicator(progress = { live.level / 100f }, modifier = Modifier.fillMaxWidth())
             Note("Microphone: ${live.source.ifBlank { "starting" }}, level ${live.level}%")
             if (live.words.isNotBlank()) Note("Heard: ${live.words}")
-        } else {
+        } else if (!live.running) {
             val wakes = remember { VoiceSettings.wakes(context) }
             Note("Say a wake phrase, then your question: " + Assistants.all.filter { it.hasApi }.joinToString { "\"${wakes[it.id]}\" for ${it.id}" } + ".")
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (live.running) Button(onClick = onStop) { Text("Stop listening") }
+            if (live.running) {
+                Button(onClick = onStop) { Text("Stop listening") }
+                OutlinedButton(onClick = { runCatching { ListeningService.control(context, if (live.paused) ListeningService.RESUME else ListeningService.PAUSE).send() } }) { Text(if (live.paused) "Resume" else "Pause") }
+            }
             else if (modelReady) Button(onClick = onStart) { Text("Start listening") }
             if (!live.running) {
                 if (modelReady) OutlinedButton(onClick = onImport) { Text("Replace speech model") }
