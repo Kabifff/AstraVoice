@@ -1,31 +1,61 @@
 package com.kabifff.astravoice.features
 
-import java.util.Locale
-
-/** Pure routing layer. Does not perform external actions without explicit confirmation. */
-sealed interface VoiceCommand {
-    data class Ask(val provider: String, val prompt: String) : VoiceCommand
-    data class Compare(val prompt: String) : VoiceCommand
-    data class Switch(val provider: String) : VoiceCommand
-    data object StopListening : VoiceCommand
-    data object TimeNow : VoiceCommand
-    data class Unknown(val utterance: String) : VoiceCommand
+/** What someone asked Pip to do. */
+sealed interface PipCommand {
+    data object StopListening : PipCommand
+    data object Time : PipCommand
+    data object Date : PipCommand
+    data object NewConversation : PipCommand
+    data object Repeat : PipCommand
+    data class AskEveryone(val question: String) : PipCommand
+    /** An empty question means the assistant should wait for one. */
+    data class Ask(val assistant: String, val question: String) : PipCommand
+    data object Unknown : PipCommand
 }
 
+/** Understands Pip's few commands. Pure; the service carries them out. */
 object CommandRouter {
-    private val providers = listOf("claude", "chatgpt", "gemini", "copilot")
-    fun route(utterance: String): VoiceCommand {
-        val text = utterance.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
-        if (text == "stop listening" || text == "go to sleep") return VoiceCommand.StopListening
-        if (text == "what time is it" || text == "tell me the time") return VoiceCommand.TimeNow
-        val compare = Regex("^(?:ask everyone|compare answers|roundtable)(?: about)? (.+)$").matchEntire(text)
-        if (compare != null) return VoiceCommand.Compare(compare.groupValues[1])
-        val switch = Regex("^(?:switch to|ask) (claude|chatgpt|gemini|copilot)(?: instead)?$").matchEntire(text)
-        if (switch != null) return VoiceCommand.Switch(switch.groupValues[1])
-        for (provider in providers) {
-            val match = Regex("^ask $provider (?:about )?(.+)$").matchEntire(text)
-            if (match != null) return VoiceCommand.Ask(provider, match.groupValues[1])
+    private val phrases = mapOf(
+        PipCommand.StopListening to setOf("stop listening", "stop", "go to sleep", "good night", "goodnight"),
+        PipCommand.Time to setOf("what time is it", "whats the time", "what is the time", "tell me the time"),
+        PipCommand.Date to setOf("what day is it", "whats the date", "what is the date", "what is todays date", "whats todays date"),
+        PipCommand.NewConversation to setOf("new conversation", "start a new conversation", "start over", "forget this conversation", "end conversation", "end the conversation"),
+        PipCommand.Repeat to setOf("repeat that", "say that again", "repeat the answer"),
+    )
+    // "Ask" before a name is often heard as "as".
+    private val ask = Regex("^(?:please )?(?:ask|as|asked) (.+)$")
+    private val everyone = Regex("^(?:everyone|every one|everybody|every body|them all|all of them|the round ?table)(?: (.*))?$")
+    private val earlier = setOf("this", "that", "it", "the same thing", "the same question")
+
+    fun route(spoken: String, lastQuestion: String? = null): PipCommand {
+        val text = WakeMatcher.normalize(spoken)
+        phrases.entries.firstOrNull { text in it.value }?.let { return it.key }
+        val rest = ask.matchEntire(text)?.groupValues?.get(1) ?: return PipCommand.Unknown
+        everyone.matchEntire(rest)?.let { return question(it.groupValues[1], lastQuestion)?.let(PipCommand::AskEveryone) ?: PipCommand.Unknown }
+        val (assistant, remainder) = named(rest) ?: return PipCommand.Unknown
+        return PipCommand.Ask(assistant, question(remainder, lastQuestion).orEmpty())
+    }
+
+    /** The assistant named at the start of [text], forgiving one wrong letter in longer names, and what follows. */
+    private fun named(text: String): Pair<String, String>? {
+        val words = text.split(' ')
+        return Assistants.all.flatMap { assistant ->
+            assistant.spokenNames.flatMap { name ->
+                (1..minOf(4, words.size)).mapNotNull { count ->
+                    val edits = WakeMatcher.distance(words.take(count).joinToString(""), name)
+                    if (edits <= (if (name.length >= 6) 1 else 0)) Triple(edits, count, assistant.id) else null
+                }
+            }
+        }.minWithOrNull(compareBy({ it.first }, { -it.second }))?.let { (_, count, id) -> id to words.drop(count).joinToString(" ") }
+    }
+
+    private fun question(text: String, lastQuestion: String?): String? {
+        val topic = text.removePrefix("about ").trim()
+        return when {
+            topic.isEmpty() || topic == "about" -> null
+            topic in earlier -> lastQuestion
+            topic != text.trim() -> "Tell me about $topic"
+            else -> topic
         }
-        return VoiceCommand.Unknown(utterance)
     }
 }

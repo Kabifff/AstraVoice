@@ -36,19 +36,22 @@ import com.kabifff.astravoice.features.Assistants
 import com.kabifff.astravoice.features.Themes
 import com.kabifff.astravoice.ui.AppearanceCard
 import com.kabifff.astravoice.ui.AstraTheme
+import com.kabifff.astravoice.ui.ChatsScreen
 import com.kabifff.astravoice.ui.CoffeeTalkCard
 import com.kabifff.astravoice.ui.Header
 import com.kabifff.astravoice.ui.LastReplyCard
 import com.kabifff.astravoice.ui.ListeningCard
+import com.kabifff.astravoice.ui.PipCard
 import com.kabifff.astravoice.ui.ProviderCard
 import com.kabifff.astravoice.ui.ReplyLengthCard
+import com.kabifff.astravoice.ui.RoundtableScreen
 import com.kabifff.astravoice.ui.SensitivityCard
 import com.kabifff.astravoice.ui.UpdatesCard
 
 class MainActivity : ComponentActivity() {
     private enum class Tab(val label: String, val icon: Int) {
         HOME("Home", R.drawable.ic_mic), ASSISTANTS("Assistants", R.drawable.ic_assistants),
-        CONVERSATIONS("Conversations", R.drawable.ic_chat), SETTINGS("Settings", R.drawable.ic_settings)
+        ROUNDTABLE("Roundtable", R.drawable.ic_roundtable), CHATS("Chats", R.drawable.ic_chat), SETTINGS("Settings", R.drawable.ic_settings)
     }
 
     private val modelReady = mutableStateOf(false)
@@ -129,8 +132,9 @@ class MainActivity : ComponentActivity() {
                                         onStart = ::start, onStop = { ListeningService.stop(this@MainActivity) })
                                     LastReplyCard()
                                 }
-                                Tab.ASSISTANTS -> Assistants.all.forEach { if (it.id == Assistants.COFFEETALK) CoffeeTalkCard(it) else ProviderCard(it) }
-                                Tab.CONVERSATIONS -> ConversationControlsCard()
+                                Tab.ASSISTANTS -> (Assistants.all + Assistants.pip).forEach { when (it.id) { Assistants.COFFEETALK -> CoffeeTalkCard(it); Assistants.PIP -> PipCard(it); else -> ProviderCard(it) } }
+                                Tab.ROUNDTABLE -> RoundtableScreen()
+                                Tab.CHATS -> ChatsScreen()
                                 Tab.SETTINGS -> {
                                     SensitivityCard()
                                     ReplyLengthCard()
@@ -145,6 +149,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if (savedInstanceState == null) checkUpdates()
+        if (savedInstanceState == null) {
+            checkUpdates()
+            Thread { runCatching { SavedConversations.applyRetention(this) } }.start()
+        }
     }
 }

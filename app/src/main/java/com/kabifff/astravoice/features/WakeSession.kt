@@ -40,6 +40,6 @@ class WakeSession(private val timeoutMs: Long = 12_000) {
         return true
     }
 
-    /** Forgets an activation, for example when something else starts speaking. */
-    @Synchronized fun reset() { waitingFor = null }
+    /** Treats the next phrase as a question for [assistant], as if its own wake phrase had been said. */
+    @Synchronized fun expect(assistant: String, now: Long) { waitingFor = assistant; deadline = now + timeoutMs }
 }

@@ -181,3 +181,10 @@ private fun CoffeeTalkServer(config: CoffeeTalkConfig, remote: Boolean) {
     Feedback(message, problem)
     ModelChoices(models.map { it.id to it.name }, model, ::setModel)
 }
+
+@Composable
+fun PipCard(assistant: Assistant) = Section("Pip") {
+    WakePhraseField(assistant)
+    Note("Pip runs commands. After the wake phrase, try:")
+    listOf("\"Ask everyone about black holes\"", "\"Ask Gemini what rain is\"", "\"What time is it?\"", "\"New conversation\"", "\"Repeat that\"", "\"Stop listening\"").forEach { Text(it) }
+}

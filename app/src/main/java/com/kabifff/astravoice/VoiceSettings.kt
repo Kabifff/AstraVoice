@@ -15,7 +15,7 @@ object VoiceSettings {
 
     fun wakes(context: Context): Map<String, String> {
         val prefs = prefs(context)
-        return Assistants.all.associate { it.id to (prefs.getString(it.id, null)?.takeIf(String::isNotBlank) ?: it.defaultWake) }
+        return (Assistants.all + Assistants.pip).associate { it.id to (prefs.getString(it.id, null)?.takeIf(String::isNotBlank) ?: it.defaultWake) }
     }
 
     fun sensitivity(context: Context): WakeSensitivity = WakeSensitivity.of(prefs(context).getString(SENSITIVITY, null))
@@ -28,4 +28,20 @@ object VoiceSettings {
     /** The longest reply a paid provider may write, which also caps what one question can cost. */
     fun replyTokens(context: Context): Int = prefs(context).getInt(REPLY, 1024).coerceIn(256, 8192)
     fun setReplyTokens(context: Context, tokens: Int) = prefs(context).edit().putInt(REPLY, tokens).apply()
+
+    /** Off until the user turns it on. */
+    fun savesHistory(context: Context): Boolean = prefs(context).getBoolean("save_history", false)
+    fun setSavesHistory(context: Context, on: Boolean) = prefs(context).edit().putBoolean("save_history", on).apply()
+
+    /** Remembered across restarts, so a restart can't quietly begin saving again. */
+    fun incognito(context: Context): Boolean = prefs(context).getBoolean("incognito", false)
+    fun setIncognito(context: Context, on: Boolean) = prefs(context).edit().putBoolean("incognito", on).apply()
+
+    /** Days to keep a saved conversation after its last message. 0 keeps it until deleted. */
+    fun keepDays(context: Context): Int = prefs(context).getInt("keep_days", 0)
+    fun setKeepDays(context: Context, days: Int) = prefs(context).edit().putInt("keep_days", days).apply()
+
+    /** Assistants left out of AI Roundtable. Stored as exceptions so a newly set up assistant joins by itself. */
+    fun absent(context: Context): Set<String> = prefs(context).getStringSet("roundtable_absent", emptySet()).orEmpty().toSet()
+    fun setAbsent(context: Context, ids: Set<String>) = prefs(context).edit().putStringSet("roundtable_absent", ids).apply()
 }

@@ -21,7 +21,15 @@ object Answers {
             check(model.isNotBlank()) { "Choose a model for $assistant first." }
             AiClient.ask(AiRequest(assistant, model, key, question, session.history, STYLE, VoiceSettings.replyTokens(context)))
         }
-        LiveConversationMemory.record(session, question, answer)
+        if (LiveConversationMemory.record(session, question, answer)) {
+            // A full disk shouldn't cost the user the answer they are waiting for.
+            runCatching { SavedConversations.save(context, assistant, question, answer) }
+                .onFailure { VoiceDiagnostics.error("The reply couldn't be saved: ${it.message}") }
+        }
         return answer
     }
+
+    fun isReady(context: Context, assistant: String): Boolean =
+        if (assistant == Assistants.COFFEETALK) CoffeeTalkConfig(context).let { it.direct && (!it.remote || it.address.isNotBlank() && it.hasKey()) }
+        else SecureKeys(context).exists(assistant) && !VoiceSettings.prefs(context).getString("model_$assistant", "").isNullOrBlank()
 }

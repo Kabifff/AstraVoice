@@ -9,10 +9,9 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-class SecureKeys(context: Context) {
- private val prefs = context.getSharedPreferences("secrets", Context.MODE_PRIVATE)
- private val alias = "astravoice_aes_v1"
- private fun key(): SecretKey {
+/** Finds or makes an AES key that lives in Android's keystore and can't be read out. */
+internal object KeystoreKeys {
+ @Synchronized fun get(alias: String): SecretKey {
   val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
   (ks.getKey(alias, null) as? SecretKey)?.let { return it }
   return KeyGenerator.getInstance("AES", "AndroidKeyStore").apply {
@@ -20,6 +19,27 @@ class SecureKeys(context: Context) {
     .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
   }.generateKey()
  }
+}
+
+/** Encrypts saved conversations with their own key, separate from the one for API keys. */
+class KeystoreSealer(private val alias: String = "astravoice_history_v1") : Sealer {
+ override fun seal(plain: ByteArray, name: String): ByteArray {
+  val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+  cipher.init(Cipher.ENCRYPT_MODE, KeystoreKeys.get(alias))
+  cipher.updateAAD(name.toByteArray())
+  return cipher.iv + cipher.doFinal(plain)
+ }
+ override fun open(sealed: ByteArray, name: String): ByteArray {
+  val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+  cipher.init(Cipher.DECRYPT_MODE, KeystoreKeys.get(alias), GCMParameterSpec(128, sealed, 0, 12))
+  cipher.updateAAD(name.toByteArray())
+  return cipher.doFinal(sealed, 12, sealed.size - 12)
+ }
+}
+
+class SecureKeys(context: Context) {
+ private val prefs = context.getSharedPreferences("secrets", Context.MODE_PRIVATE)
+ private fun key() = KeystoreKeys.get("astravoice_aes_v1")
  fun put(provider: String, secret: String) {
   if (secret.isBlank()) { prefs.edit().remove(provider).apply(); return }
   val cipher = Cipher.getInstance("AES/GCM/NoPadding")
