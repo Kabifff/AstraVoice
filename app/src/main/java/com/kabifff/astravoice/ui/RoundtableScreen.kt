@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.kabifff.astravoice.Answers
 import com.kabifff.astravoice.Roundtable
+import com.kabifff.astravoice.Usage
 import com.kabifff.astravoice.VoiceSettings
 
 @Composable
@@ -44,9 +45,11 @@ fun RoundtableScreen() {
                 Roundtable.ask(members, asked, { Answers.ask(app, it, asked) })
                 question = ""
             }) { Text(if (members.size == 1) "Ask ${members.single()}" else "Ask all ${members.size}") }
-            if (round.seats.isNotEmpty()) OutlinedButton(onClick = Roundtable::clear) { Text("Clear answers") }
+            if (!round.finished) OutlinedButton(onClick = Roundtable::cancel) { Text("Cancel") }
+            else if (round.seats.isNotEmpty()) OutlinedButton(onClick = Roundtable::clear) { Text("Clear answers") }
         }
-        if (members.size > 1) Note("Each assistant that uses an API key is billed separately.")
+        val billed = members.count { it in Usage.paid }
+        if (billed > 0) Note("This sends $billed billed ${if (billed == 1) "question" else "questions"}.")
     }
     if (round.question.isNotBlank()) Section("You asked") { Text(round.question) }
     round.seats.forEach { seat ->
@@ -55,5 +58,22 @@ fun RoundtableScreen() {
             seat.answer?.let { SelectionContainer { Text(it) } }
             seat.problem?.let { Feedback(it, problem = true) }
         }
+    }
+    if (round.seats.none { it.waiting } && round.answers.size > 1) Section("Comparison") {
+        val comparison = round.comparison
+        when {
+            comparison == null -> {
+                Note("One assistant can read all the answers and point out differences and contradictions. The others' answers are sent to it.")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    round.answers.map { it.first }.forEach { judge ->
+                        val app = context.applicationContext
+                        OutlinedButton(onClick = { Roundtable.compare(judge, { prompt, system -> Answers.once(app, judge, prompt, system).text }) }) { Text("Ask $judge") }
+                    }
+                }
+            }
+            comparison.waiting -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            else -> { comparison.answer?.let { SelectionContainer { Text(it) } }; comparison.problem?.let { Feedback(it, problem = true) } }
+        }
+        if (comparison?.answer != null) Note("Compared by ${comparison.assistant}. Assistants can agree and still be wrong.")
     }
 }

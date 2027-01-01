@@ -30,6 +30,8 @@ import com.kabifff.astravoice.CoffeeTalkProtocol
 import com.kabifff.astravoice.SecureKeys
 import com.kabifff.astravoice.VoiceSettings
 import com.kabifff.astravoice.features.Assistant
+import com.kabifff.astravoice.features.Assistants
+import com.kabifff.astravoice.features.Persona
 import com.kabifff.astravoice.features.WakeMatcher
 
 @Composable
@@ -85,6 +87,22 @@ private fun ModelChoices(models: List<Pair<String, String>>, selected: String, o
 }
 
 @Composable
+private fun PersonaPicker(assistant: String) {
+    val context = LocalContext.current
+    var persona by remember { mutableStateOf(VoiceSettings.persona(context, assistant)) }
+    var custom by remember { mutableStateOf(VoiceSettings.customPersona(context, assistant)) }
+    var open by remember { mutableStateOf(false) }
+    fun save(next: Persona, text: String) { persona = next; custom = text; VoiceSettings.setPersona(context, assistant, next, text) }
+    TextButton(onClick = { open = !open }) { Text("Style: ${persona.label}") }
+    if (!open) return
+    Persona.entries.forEach { ChoiceRow(it.label, it == persona, it.instruction.ifEmpty { null }) { save(it, custom) } }
+    if (persona == Persona.CUSTOM) {
+        OutlinedTextField(custom, { save(persona, it.take(Persona.MAX_CUSTOM)) }, label = { Text("How should $assistant answer?") }, minLines = 3, modifier = Modifier.fillMaxWidth())
+    }
+    if (persona != Persona.STANDARD || custom.isNotEmpty()) TextButton(onClick = { save(Persona.STANDARD, "") }) { Text("Reset style") }
+}
+
+@Composable
 fun ProviderCard(assistant: Assistant) = Section(assistant.id) {
     val context = LocalContext.current
     val prefs = remember { VoiceSettings.prefs(context) }
@@ -119,6 +137,7 @@ fun ProviderCard(assistant: Assistant) = Section(assistant.id) {
     Button(enabled = hasKey && !busy, onClick = ::findModels) { Text("Test key and find models") }
     Feedback(message, problem)
     ModelChoices(models.map { it.id to it.name }, model, ::setModel)
+    PersonaPicker(name)
     if (!hasKey) Note("Questions to $name go to its servers and are billed to your key.")
 }
 
@@ -136,6 +155,7 @@ fun CoffeeTalkCard(assistant: Assistant) = Section("CoffeeTalk") {
     ChoiceRow("CoffeeTalk on this phone", !remote, "Questions never leave the phone.") { remote = false; config.remote = false }
     ChoiceRow("CoffeeTalk on my computer", remote, "Uses an https address, from Tailscale or Cloudflare Tunnel.") { remote = true; config.remote = true }
     key(remote) { CoffeeTalkServer(config, remote) }
+    PersonaPicker(assistant.id)
 }
 
 @Composable
@@ -185,6 +205,15 @@ private fun CoffeeTalkServer(config: CoffeeTalkConfig, remote: Boolean) {
 @Composable
 fun PipCard(assistant: Assistant) = Section("Pip") {
     WakePhraseField(assistant)
-    Note("Pip runs commands. After the wake phrase, try:")
-    listOf("\"Ask everyone about black holes\"", "\"Ask Gemini what rain is\"", "\"What time is it?\"", "\"New conversation\"", "\"Repeat that\"", "\"Stop listening\"").forEach { Text(it) }
+    val context = LocalContext.current
+    var prefers by remember { mutableStateOf(VoiceSettings.pipPrefers(context)) }
+    Text("Who answers questions you ask Pip?")
+    ChoiceRow("Choose for me", prefers == null, "CoffeeTalk when it's set up, because it's private and free") { prefers = null; VoiceSettings.setPipPrefers(context, null) }
+    Assistants.answering.forEach { id ->
+        ChoiceRow(id, prefers == id, if (id == Assistants.COFFEETALK) "Never falls back to a company's AI" else "CoffeeTalk steps in when $id can't, and Pip says so") {
+            prefers = id; VoiceSettings.setPipPrefers(context, id)
+        }
+    }
+    Note("Start or end a question with \"privately\" to keep it with CoffeeTalk. Pip also runs commands:")
+    listOf("\"Compare the answers\"", "\"Debate remote work\"", "\"Ask everyone about black holes\"", "\"Ask Gemini what rain is\"", "\"What time is it?\"", "\"New conversation\"", "\"Repeat that\"", "\"Stop listening\"").forEach { Text(it) }
 }

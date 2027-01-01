@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.update
 object VoiceDiagnostics {
     data class Snapshot(
         val running: Boolean = false, val state: String = "Stopped", val source: String = "", val level: Int = 0,
-        val words: String = "", val wake: String = "", val error: String = "", val reply: String = "",
+        val words: String = "", val wake: String = "", val error: String = "", val reply: String = "", val route: String = "",
     )
 
     private val live = MutableStateFlow(Snapshot())

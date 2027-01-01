@@ -1,5 +1,6 @@
 package com.kabifff.astravoice
 
+import com.kabifff.astravoice.features.Tokens
 import com.kabifff.astravoice.features.Turn
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,9 +19,9 @@ object CoffeeTalkProtocol {
 
     data class Model(val id: String, val name: String)
 
-    fun request(model: String, question: String, history: List<Turn> = emptyList(), system: String? = null): String {
+    fun request(model: String, question: String, history: List<Turn> = emptyList(), system: String? = null, limit: Int = MAX_QUESTION): String {
         require(model.isNotBlank() && model.length <= 200) { "Choose a valid CoffeeTalk model" }
-        require(question.isNotBlank() && question.length <= MAX_QUESTION) { "Question must be 1 to $MAX_QUESTION characters" }
+        require(question.isNotBlank() && question.length <= limit) { "Question must be 1 to $limit characters" }
         val messages = JSONArray()
         if (!system.isNullOrBlank()) messages.put(message("system", system))
         history.forEach { messages.put(message(it.role, it.text)) }
@@ -39,6 +40,9 @@ object CoffeeTalkProtocol {
         check(answer.isNotEmpty()) { "CoffeeTalk returned no answer" }
         return answer
     }
+
+    /** The server reports only how much it wrote, not how much it read. */
+    fun tokens(body: String): Tokens? = JSONObject(body).let { if (it.has("eval_count")) Tokens(null, it.getLong("eval_count")) else null }
 
     /** Reads either model list: {"data":[{id,name}]} or {"models":[{model,name}]}. */
     fun models(body: String): List<Model> {

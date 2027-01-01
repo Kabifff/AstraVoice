@@ -10,6 +10,10 @@ sealed interface PipCommand {
     data class AskEveryone(val question: String) : PipCommand
     /** An empty question means the assistant should wait for one. */
     data class Ask(val assistant: String, val question: String) : PipCommand
+    data object CompareAnswers : PipCommand
+    data class Debate(val topic: String) : PipCommand
+    /** Not a command, so Pip passes it to an assistant. */
+    data class Question(val text: String) : PipCommand
     data object Unknown : PipCommand
 }
 
@@ -20,19 +24,23 @@ object CommandRouter {
         PipCommand.Time to setOf("what time is it", "whats the time", "what is the time", "tell me the time"),
         PipCommand.Date to setOf("what day is it", "whats the date", "what is the date", "what is todays date", "whats todays date"),
         PipCommand.NewConversation to setOf("new conversation", "start a new conversation", "start over", "forget this conversation", "end conversation", "end the conversation"),
+        PipCommand.CompareAnswers to setOf("compare the answers", "compare their answers", "compare them", "summarize the answers", "how do they differ"),
         PipCommand.Repeat to setOf("repeat that", "say that again", "repeat the answer"),
     )
     // "Ask" before a name is often heard as "as".
     private val ask = Regex("^(?:please )?(?:ask|as|asked) (.+)$")
     private val everyone = Regex("^(?:everyone|every one|everybody|every body|them all|all of them|the round ?table)(?: (.*))?$")
+    private val debate = Regex("^(?:have a |hold a |start a )?debate (?:about |on |whether )?(.+)$")
     private val earlier = setOf("this", "that", "it", "the same thing", "the same question")
 
     fun route(spoken: String, lastQuestion: String? = null): PipCommand {
         val text = WakeMatcher.normalize(spoken)
         phrases.entries.firstOrNull { text in it.value }?.let { return it.key }
-        val rest = ask.matchEntire(text)?.groupValues?.get(1) ?: return PipCommand.Unknown
+        if (text.isEmpty()) return PipCommand.Unknown
+        debate.matchEntire(text)?.let { return PipCommand.Debate(it.groupValues[1]) }
+        val rest = ask.matchEntire(text)?.groupValues?.get(1) ?: return PipCommand.Question(text)
         everyone.matchEntire(rest)?.let { return question(it.groupValues[1], lastQuestion)?.let(PipCommand::AskEveryone) ?: PipCommand.Unknown }
-        val (assistant, remainder) = named(rest) ?: return PipCommand.Unknown
+        val (assistant, remainder) = named(rest) ?: return PipCommand.Question(text)
         return PipCommand.Ask(assistant, question(remainder, lastQuestion).orEmpty())
     }
 

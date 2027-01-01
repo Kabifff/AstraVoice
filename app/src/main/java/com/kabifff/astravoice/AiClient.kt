@@ -1,5 +1,6 @@
 package com.kabifff.astravoice
 
+import com.kabifff.astravoice.features.Tokens
 import com.kabifff.astravoice.features.Turn
 import org.json.JSONArray
 import org.json.JSONObject
@@ -78,6 +79,17 @@ object AiProtocol {
         })
     }
 
+    /** Token counts from the provider's own report, including hidden reasoning, which is billed as output. */
+    fun tokens(provider: String, body: String): Tokens? {
+        val json = JSONObject(body)
+        fun JSONObject.count(name: String) = if (has(name) && !isNull(name)) optLong(name) else null
+        return when (provider) {
+            "Gemini" -> json.optJSONObject("usageMetadata")?.let { u -> Tokens(u.count("promptTokenCount"), u.count("candidatesTokenCount")?.plus(u.count("thoughtsTokenCount") ?: 0) ?: u.count("thoughtsTokenCount")) }
+            "Claude" -> json.optJSONObject("usage")?.let { u -> Tokens(u.count("input_tokens")?.plus(u.count("cache_creation_input_tokens") ?: 0)?.plus(u.count("cache_read_input_tokens") ?: 0), u.count("output_tokens")) }
+            else -> json.optJSONObject("usage")?.let { u -> Tokens(u.count("input_tokens"), u.count("output_tokens")) }
+        }
+    }
+
     fun modelsCall(provider: String, key: String): Call = Call(when (provider) {
         "Claude" -> "https://api.anthropic.com/v1/models?limit=100"
         "ChatGPT" -> "https://api.openai.com/v1/models"
@@ -123,7 +135,11 @@ object AiProtocol {
 }
 
 object AiClient {
-    fun ask(request: AiRequest): String = AiProtocol.response(request.provider, send(request.provider, AiProtocol.request(request), 90_000))
+    fun ask(request: AiRequest): AiReply {
+        val body = send(request.provider, AiProtocol.request(request), 90_000)
+        val tokens = AiProtocol.tokens(request.provider, body)
+        return AiReply(try { AiProtocol.response(request.provider, body) } catch (e: IllegalStateException) { throw NoAnswer(e.message.orEmpty(), tokens) }, tokens)
+    }
 
     /** Also serves as the key test: it costs nothing and fails clearly when the key is wrong. */
     fun models(provider: String, key: String): List<AiProtocol.Model> = AiProtocol.models(provider, send(provider, AiProtocol.modelsCall(provider, key), 20_000))

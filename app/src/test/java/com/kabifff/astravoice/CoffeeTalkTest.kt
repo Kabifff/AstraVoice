@@ -78,6 +78,14 @@ class CoffeeTalkTest {
         assertNull(server.takeRequest().getHeader("Authorization"))
         assertEquals("Bearer kp_x", server.takeRequest().getHeader("Authorization"))
     }
+    @Test(timeout = 10_000) fun cancellingEndsAWaitingRequestAtOnce() {
+        server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE))
+        val token = Cancellation(); val address = base
+        Thread { server.takeRequest(); token.cancel() }.start()
+        assertThrows(IllegalStateException::class.java) { token.use { CoffeeTalkClient(address, null).ask("m", "Hi") } }
+        assertTrue(token.cancelled)
+        assertThrows("nothing new may start", IllegalStateException::class.java) { token.use { CoffeeTalkClient(address, null).models() } }
+    }
     @Test fun stoppedServerIsExplained() {
         val closed = base; server.shutdown()
         assertTrue(CoffeeTalkClient(closed, null).check("").message.contains("isn't running on this phone"))
