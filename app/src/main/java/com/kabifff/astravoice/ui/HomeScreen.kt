@@ -41,7 +41,7 @@ fun Header(version: String) = Row(verticalAlignment = Alignment.CenterVertically
 }
 
 @Composable
-fun ListeningCard(modelReady: Boolean, modelStatus: String, notice: String, onImport: () -> Unit, onStart: () -> Unit, onStop: () -> Unit) {
+fun ListeningCard(modelReady: Boolean, modelStatus: String, notice: String, onStart: () -> Unit, onStop: () -> Unit) {
     val context = LocalContext.current
     val live by VoiceDiagnostics.snapshot.collectAsState()
     Section("Listening") {
@@ -62,11 +62,8 @@ fun ListeningCard(modelReady: Boolean, modelStatus: String, notice: String, onIm
                 OutlinedButton(onClick = { runCatching { ListeningService.control(context, if (live.paused) ListeningService.RESUME else ListeningService.PAUSE).send() } }) { Text(if (live.paused) "Resume" else "Pause") }
             }
             else if (modelReady) Button(onClick = onStart) { Text("Start listening") }
-            if (!live.running) {
-                if (modelReady) OutlinedButton(onClick = onImport) { Text("Replace speech model") }
-                else Button(onClick = onImport) { Text("Import speech model") }
-            }
         }
+        if (!modelReady) Note("Install a speech model below first. It stays on this phone and works offline.")
         if (modelStatus.isNotBlank()) Note(modelStatus)
     }
 }

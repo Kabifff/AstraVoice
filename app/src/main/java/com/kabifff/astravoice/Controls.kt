@@ -21,7 +21,7 @@ import android.widget.RemoteViews
 class StartListeningActivity : Activity() {
     override fun onResume() {
         super.onResume()
-        val ready = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && ModelInstall.isComplete(ModelInstall.recover(filesDir))
+        val ready = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && ModelInstall.isComplete(ModelInstall.recover(filesDir, VoiceSettings.language(this)))
         if (ready) runCatching { ListeningService.start(this) } else startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         finish()
     }

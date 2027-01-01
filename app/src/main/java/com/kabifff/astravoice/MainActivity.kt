@@ -23,6 +23,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -41,6 +42,7 @@ import com.kabifff.astravoice.ui.ChatsScreen
 import com.kabifff.astravoice.ui.CoffeeTalkCard
 import com.kabifff.astravoice.ui.DebateCard
 import com.kabifff.astravoice.ui.Header
+import com.kabifff.astravoice.ui.LanguageCard
 import com.kabifff.astravoice.ui.LastReplyCard
 import com.kabifff.astravoice.ui.LimitWarning
 import com.kabifff.astravoice.ui.ListeningCard
@@ -75,8 +77,8 @@ class MainActivity : ComponentActivity() {
     }
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) background("Importing the speech model. This can take a minute.", modelStatus) {
-            contentResolver.openInputStream(uri)!!.use { ModelInstall.importZip(filesDir, it) }
-            runOnUiThread { modelReady.value = true }
+            contentResolver.openInputStream(uri)!!.use { ModelInstall.importZip(filesDir, it, VoiceSettings.language(this)) }
+            runOnUiThread { checkModel() }
             "Speech model ready"
         }
     }
@@ -97,6 +99,12 @@ class MainActivity : ComponentActivity() {
             return
         }
         try { ListeningService.start(this) } catch (e: Exception) { notice.value = "Listening couldn't start: ${e.message}" }
+    }
+
+    private fun checkModel() {
+        runCatching { ModelInstall.recover(filesDir, VoiceSettings.language(this)) }
+            .onSuccess { modelReady.value = ModelInstall.isComplete(it) }
+            .onFailure { modelStatus.value = "The speech model couldn't be restored: ${it.message}" }
     }
 
     private fun installed() = packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown"
@@ -136,15 +144,13 @@ class MainActivity : ComponentActivity() {
         tab.intValue = savedInstanceState?.getInt("tab") ?: 0
         draft.value = savedInstanceState?.getString("draft").orEmpty()
         if (savedInstanceState == null) receive(intent)
-        runCatching { ModelInstall.recover(filesDir) }
-            .onSuccess { modelReady.value = ModelInstall.isComplete(it) }
-            .onFailure { modelStatus.value = "The speech model couldn't be restored: ${it.message}" }
-        if (!modelReady.value && modelStatus.value.isEmpty()) {
-            modelStatus.value = "Download vosk-model-small-en-us-0.15.zip from alphacephei.com/vosk/models, then import it without unzipping."
-        }
+        checkModel()
         Usage.load(this)
         val prefs = VoiceSettings.prefs(this)
         val version = installed()
+        val speechModels: @Composable () -> Unit = {
+            LanguageCard(::checkModel) { picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
+        }
         setContent {
             var theme by remember { mutableStateOf(prefs.getString("theme", null) ?: Themes.palettes.first().id) }
             var tab by this.tab
@@ -165,9 +171,9 @@ class MainActivity : ComponentActivity() {
                                 Tab.HOME -> {
                                     Header(version)
                                     ListeningCard(modelReady.value, modelStatus.value, notice.value,
-                                        onImport = { picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
                                         onStart = ::start, onStop = { ListeningService.stop(this@MainActivity) })
                                     LimitWarning()
+                                    if (!modelReady.value) speechModels()
                                     AskCard(draft.value) { draft.value = it }
                                     LastReplyCard()
                                 }
@@ -175,6 +181,7 @@ class MainActivity : ComponentActivity() {
                                 Tab.ROUNDTABLE -> { RoundtableScreen(); DebateCard() }
                                 Tab.CHATS -> ChatsScreen()
                                 Tab.SETTINGS -> {
+                                    speechModels()
                                     ReplyModeCard()
                                     SensitivityCard()
                                     ListeningOptionsCard()

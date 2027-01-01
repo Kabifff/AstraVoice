@@ -23,22 +23,29 @@ object WakeMatcher {
 
     private val junk = Regex("[^\\p{L}\\p{N} ]")
     private val spaces = Regex("\\s+")
-    private val heySounds = setOf("a", "hay", "eh", "hi")
+    /** What models hear instead of a short first word. */
+    private val firstSounds = mapOf("hey" to setOf("a", "hay", "eh", "hi"), "oye" to setOf("hoy", "voy", "okay", "oy"))
 
     fun normalize(text: String): String = text.lowercase().replace("'", "").replace(junk, " ").replace(spaces, " ").trim()
+
+    /** Removes accents, which speech models add and drop freely. Every letter keeps its position. */
+    fun fold(text: String): String = buildString(text.length) {
+        text.forEach { append(java.text.Normalizer.normalize(it.toString(), java.text.Normalizer.Form.NFD).first()) }
+    }
 
     fun match(heard: String, wake: String, sensitivity: WakeSensitivity = WakeSensitivity.BALANCED): Match? {
         val words = normalize(heard).split(' ').filter { it.isNotEmpty() }
         val wakeWords = normalize(wake).split(' ').filter { it.isNotEmpty() }
         if (words.isEmpty() || wakeWords.isEmpty()) return null
-        val target = wakeWords.joinToString("")
+        val first = fold(wakeWords.first())
+        val target = fold(wakeWords.joinToString(""))
         val allowed = allowedEdits(target.length, wakeWords.size, sensitivity)
         val lastStart = if (sensitivity == WakeSensitivity.RELAXED) minOf(2, words.size - 1) else 0
         var best: Match? = null
         for (start in 0..lastStart) {
             // A leading "hey" is the sound models lose most often; hearing "a" instead costs one edit, not three.
-            val softHey = sensitivity != WakeSensitivity.STRICT && wakeWords.first() == "hey" && wakeWords.size > 1 && words[start] in heySounds
-            val said = StringBuilder(if (softHey) "hey" else words[start])
+            val softHey = sensitivity != WakeSensitivity.STRICT && wakeWords.size > 1 && fold(words[start]) in firstSounds[first].orEmpty()
+            val said = StringBuilder(if (softHey) first else fold(words[start]))
             var end = start + 1
             while (true) {
                 if (said.length > target.length + allowed) break
@@ -47,7 +54,7 @@ object WakeMatcher {
                     best = Match(words.drop(end).joinToString(" "), edits, target.length)
                 }
                 if (end == words.size) break
-                said.append(words[end++])
+                said.append(fold(words[end++]))
             }
         }
         return best
@@ -58,15 +65,15 @@ object WakeMatcher {
         wakes.mapNotNull { (id, wake) -> match(heard, wake, sensitivity)?.let { id to it } }
             .minWithOrNull(compareBy({ it.second.edits }, { -it.second.wakeLength }))
 
-    private val stops = setOf("stop", "be quiet", "quiet", "thats enough", "enough")
+    private val stops = setOf("stop", "be quiet", "quiet", "thats enough", "enough", "para", "callate", "silencio", "basta")
 
     /**
      * True when unfinished recognition ends with Pip's phrase and a word like "stop". Only the end counts and the phrase must
      * be complete, because while a reply plays the microphone also hears the reply.
      */
     fun interrupts(partial: String, pipWake: String): Boolean {
-        val words = normalize(partial).split(' ').filter { it.isNotEmpty() }
-        val wake = normalize(pipWake).split(' ').filter { it.isNotEmpty() }
+        val words = fold(normalize(partial)).split(' ').filter { it.isNotEmpty() }
+        val wake = fold(normalize(pipWake)).split(' ').filter { it.isNotEmpty() }
         return stops.any { stop ->
             val count = stop.count { it == ' ' } + 1
             words.size > count && words.takeLast(count).joinToString(" ") == stop &&

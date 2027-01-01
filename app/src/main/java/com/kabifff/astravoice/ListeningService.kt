@@ -16,8 +16,10 @@ import androidx.annotation.VisibleForTesting
 import com.kabifff.astravoice.features.Assistants
 import com.kabifff.astravoice.features.CommandRouter
 import com.kabifff.astravoice.features.Heard
+import com.kabifff.astravoice.features.Language
 import com.kabifff.astravoice.features.PipCommand
 import com.kabifff.astravoice.features.PipMood
+import com.kabifff.astravoice.features.PipWords
 import com.kabifff.astravoice.features.ReplyMode
 import com.kabifff.astravoice.features.Route
 import com.kabifff.astravoice.features.Routing
@@ -32,6 +34,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -49,6 +52,9 @@ import java.util.concurrent.atomic.AtomicInteger
 class ListeningService : Service() {
     @Volatile private var running = false
     @Volatile private var turn = 0
+    /** Fixed while listening, because it decides which model is loaded. */
+    @Volatile private var language = Language.ENGLISH
+    private val words get() = PipWords.of(language)
     @Volatile private var paused = false
     private val pauseLock = Object()
     /** What went wrong in the current turn, for Pip to show. */
@@ -118,8 +124,9 @@ class ListeningService : Service() {
 
     private fun listen() {
         try {
-            val folder = ModelInstall.recover(filesDir)
-            check(ModelInstall.isComplete(folder)) { "Import an offline speech model first." }
+            language = VoiceSettings.language(this)
+            val folder = ModelInstall.recover(filesDir, language)
+            check(ModelInstall.isComplete(folder)) { "Install the ${language.label} speech model first." }
             Model(folder.absolutePath).use { model ->
                 Recognizer(model, Microphone.RATE.toFloat()).use { recognizer -> hear(recognizer) }
             }
@@ -242,12 +249,12 @@ class ListeningService : Service() {
     }
 
     private fun command(text: String) {
-        when (val command = CommandRouter.route(text, lastQuestion)) {
+        when (val command = CommandRouter.route(text, lastQuestion, language)) {
             PipCommand.StopListening -> { running = false; stopSelf() }
-            PipCommand.Time -> say(Assistants.PIP, "It's ${LocalTime.now().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))}.")
-            PipCommand.Date -> say(Assistants.PIP, "It's ${LocalDate.now().format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))}.")
-            PipCommand.NewConversation -> { SavedConversations.startOver(); lastQuestion = null; say(Assistants.PIP, "Okay, starting fresh.") }
-            PipCommand.Repeat -> lastReply?.let { speak(begin("Speaking"), it) } ?: say(Assistants.PIP, "There's nothing to repeat yet.")
+            PipCommand.Time -> say(Assistants.PIP, words.itIs(LocalTime.now().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(language.locale))))
+            PipCommand.Date -> say(Assistants.PIP, words.today(LocalDate.now().format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(language.locale))))
+            PipCommand.NewConversation -> { SavedConversations.startOver(); lastQuestion = null; say(Assistants.PIP, words.fresh) }
+            PipCommand.Repeat -> lastReply?.let { speak(begin("Speaking"), it) } ?: say(Assistants.PIP, words.nothingToRepeat)
             is PipCommand.AskEveryone -> roundtable(command.question)
             is PipCommand.Ask -> if (command.question.isNotEmpty()) question(command.assistant, command.question) else {
                 session.expect(command.assistant, System.currentTimeMillis())
@@ -256,12 +263,12 @@ class ListeningService : Service() {
             }
             is PipCommand.Speak -> {
                 VoiceSettings.setReplyMode(this, command.mode)
-                say(Assistants.PIP, if (command.mode == ReplyMode.SILENT) "Replies now appear on screen only." else if (command.mode == ReplyMode.WHISPER) "Okay, quietly." else "Okay, speaking normally.")
+                say(Assistants.PIP, when (command.mode) { ReplyMode.SILENT -> words.silent; ReplyMode.WHISPER -> words.whisper; else -> words.normal })
             }
             PipCommand.CompareAnswers -> compare()
             is PipCommand.Debate -> debate(command.topic)
             is PipCommand.Question -> route(command.text)
-            PipCommand.Unknown -> say(Assistants.PIP, "I can answer questions, ask everyone, compare answers, hold a debate, or stop listening.", failed = true)
+            PipCommand.Unknown -> say(Assistants.PIP, words.help, failed = true)
         }
     }
 
@@ -272,7 +279,7 @@ class ListeningService : Service() {
             is Route.To -> {
                 VoiceDiagnostics.update { it.copy(route = "${route.assistant} answered. ${route.reason}.") }
                 lastQuestion = text
-                val notice = if (route.fallback) "${route.reason}, so ${route.assistant} is answering. " else ""
+                val notice = if (route.fallback) words.steppedIn(now.preferred.orEmpty(), route.assistant) else ""
                 work(route.assistant, "Asking ${route.assistant}") { notice + Answers.ask(this, route.assistant, text) }
             }
             Route.Everyone -> roundtable(text)
@@ -284,20 +291,20 @@ class ListeningService : Service() {
     private fun roundtable(question: String) {
         lastQuestion = question
         val members = Roundtable.members(this)
-        if (members.isEmpty()) { say(Assistants.PIP, "Set up at least one assistant for the roundtable first.", failed = true); return }
+        if (members.isEmpty()) { say(Assistants.PIP, words.nobody, failed = true); return }
         val answered = LinkedBlockingQueue<Roundtable.Seat>()
         var left = members.size
         series("Asking ${members.joinToString()}", stop = Roundtable::cancel, start = { Roundtable.ask(members, question, { Answers.ask(this, it, question) }, answered::add) }) {
             if (left == 0) End else answered.poll(200, TimeUnit.MILLISECONDS)?.let { seat ->
                 left--
-                seat.assistant to (seat.answer?.let { "${seat.assistant} says: $it" } ?: "${seat.assistant} couldn't answer. ${seat.problem}")
+                seat.assistant to (seat.answer?.let { words.says(seat.assistant, it) } ?: "${seat.assistant} couldn't answer. ${seat.problem}")
             }
         }
     }
 
     private fun compare() {
         val judge = Roundtable.round.value.answers.takeIf { it.size > 1 }?.first()?.first
-        if (judge == null) { say(Assistants.PIP, "Ask everyone something first, then I can compare the answers.", failed = true); return }
+        if (judge == null) { say(Assistants.PIP, words.needAnswers, failed = true); return }
         work(judge, "$judge is comparing the answers") {
             val done = LinkedBlockingQueue<Roundtable.Seat>()
             Roundtable.compare(judge, { prompt, system -> Answers.once(this, judge, prompt, system).text }, done::add)
@@ -307,10 +314,10 @@ class ListeningService : Service() {
 
     private fun debate(topic: String) {
         val members = Roundtable.members(this).take(4)
-        if (members.size < 2) { say(Assistants.PIP, "A debate needs at least two assistants that are set up.", failed = true); return }
+        if (members.size < 2) { say(Assistants.PIP, words.needTwo, failed = true); return }
         val plan = try { Debate.Plan(topic, members, VoiceSettings.debateRounds(this), VoiceSettings.debateTokens(this)) }
         catch (e: IllegalArgumentException) { say(Assistants.PIP, e.message.orEmpty(), failed = true); return }
-        if (Debate.state.value.running) { say(Assistants.PIP, "A debate is already running.", failed = true); return }
+        if (Debate.state.value.running) { say(Assistants.PIP, words.debateRunning, failed = true); return }
         val said = LinkedBlockingQueue<Statement>(); val over = CountDownLatch(1)
         series("Holding a debate", stop = Debate::cancel, start = {
             worker.execute { try { Debate.run(plan, { who, prompt, system -> Answers.once(this, who, prompt, system) }, said::add) } finally { over.countDown() } }
@@ -318,7 +325,7 @@ class ListeningService : Service() {
             val finished = over.count == 0L
             val statement = said.poll(200, TimeUnit.MILLISECONDS)
             when {
-                statement != null -> statement.speaker to if (statement.speaker == Debate.SUMMARY) "To sum up: ${statement.text}" else "${statement.speaker}, ${statement.side}: ${statement.text}"
+                statement != null -> statement.speaker to if (statement.speaker == Debate.SUMMARY) words.summary(statement.text) else "${statement.speaker}, ${words.side(members.indexOf(statement.speaker))}: ${statement.text}"
                 finished -> End
                 else -> null
             }
@@ -346,7 +353,7 @@ class ListeningService : Service() {
                     val spoken = CountDownLatch(1)
                     speaking = true
                     show("${piece.first} is speaking", PipMood.SPEAKING)
-                    speaker.speak(piece.second, VoiceSettings.replyMode(this)) { spoken.countDown() }
+                    speaker.speak(piece.second, VoiceSettings.replyMode(this), language.locale) { spoken.countDown() }
                     spoken.await()
                     if (turn != mine) return@execute
                     speaking = false
@@ -400,11 +407,15 @@ class ListeningService : Service() {
         lastReply = text
         speaking = true
         show("Speaking", trouble ?: PipMood.SPEAKING)
-        speaker.speak(text, VoiceSettings.replyMode(this)) { problem ->
+        // Problems are described in English, so they are read by an English voice.
+        speaker.speak(text, VoiceSettings.replyMode(this), if (trouble == null || text in spokenByPip) language.locale else Locale.US) { problem ->
             if (problem != null) VoiceDiagnostics.error(problem)
             resume(mine)
         }
     }
+
+    /** Pip's own lines that can accompany a problem and are already translated. */
+    private val spokenByPip get() = words.run { setOf(help, nobody, needTwo, needAnswers, debateRunning) }
 
     private fun resume(mine: Int) {
         if (turn != mine) return

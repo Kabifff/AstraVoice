@@ -11,6 +11,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.kabifff.astravoice.features.ReplyMode
 import com.kabifff.astravoice.features.SpeechText
+import java.util.Locale
 
 /**
  * Speaks replies and always reports back exactly once. Listening is paused while something is spoken, so a speech engine
@@ -27,13 +28,16 @@ class Speaker(private val context: Context) {
     private var job: Job? = null
     private var serial = 0
     private var volume = 1f
+    private var locale = Locale.US
+    private var spoken: Locale? = null
     private val watchdog = Runnable { finish("The phone's text-to-speech didn't respond. Check it in Android settings.") }
     private val engine: TextToSpeech = TextToSpeech(context) { status -> main.post { started(status) } }
 
-    fun speak(text: String, mode: ReplyMode = ReplyMode.NORMAL, done: (error: String?) -> Unit) = main.post {
+    fun speak(text: String, mode: ReplyMode = ReplyMode.NORMAL, locale: Locale = Locale.US, done: (error: String?) -> Unit) = main.post {
         finish(null)
         if (!mode.speaks(HeadsetMicrophone.headphonesConnected(context))) { done(null); return@post }
         volume = mode.volume
+        this.locale = locale
         val parts = SpeechText.parts(text)
         if (parts.isEmpty()) { done(null); return@post }
         job = Job(parts, done)
@@ -68,6 +72,10 @@ class Speaker(private val context: Context) {
     private fun begin() {
         val current = job ?: return
         serial++
+        if (spoken != locale) {
+            if (engine.setLanguage(locale) < TextToSpeech.LANG_AVAILABLE) { finish("This phone has no ${locale.getDisplayLanguage(Locale.US)} voice. Add one in Android's text-to-speech settings."); return }
+            spoken = locale
+        }
         audio.requestAudioFocus(focus)
         main.removeCallbacks(watchdog)
         // Slow voices manage about 8 characters a second; anything far beyond that is stuck.
