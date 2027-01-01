@@ -1,6 +1,7 @@
 package com.kabifff.astravoice
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.os.Build
@@ -27,7 +28,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.kabifff.astravoice.features.Assistants
 import com.kabifff.astravoice.features.Themes
 import com.kabifff.astravoice.ui.AppearanceCard
+import com.kabifff.astravoice.ui.AskCard
 import com.kabifff.astravoice.ui.AstraTheme
 import com.kabifff.astravoice.ui.ChatsScreen
 import com.kabifff.astravoice.ui.CoffeeTalkCard
@@ -43,9 +44,12 @@ import com.kabifff.astravoice.ui.Header
 import com.kabifff.astravoice.ui.LastReplyCard
 import com.kabifff.astravoice.ui.LimitWarning
 import com.kabifff.astravoice.ui.ListeningCard
+import com.kabifff.astravoice.ui.ListeningOptionsCard
 import com.kabifff.astravoice.ui.PipCard
+import com.kabifff.astravoice.ui.PipCardSettings
 import com.kabifff.astravoice.ui.ProviderCard
 import com.kabifff.astravoice.ui.ReplyLengthCard
+import com.kabifff.astravoice.ui.ReplyModeCard
 import com.kabifff.astravoice.ui.RoundtableScreen
 import com.kabifff.astravoice.ui.SensitivityCard
 import com.kabifff.astravoice.ui.UpdatesCard
@@ -60,6 +64,8 @@ class MainActivity : ComponentActivity() {
     private val modelReady = mutableStateOf(false)
     private val modelStatus = mutableStateOf("")
     private val notice = mutableStateOf("")
+    private val draft = mutableStateOf("")
+    private val tab = mutableIntStateOf(0)
     private val updateStatus = mutableStateOf("Updates come from AstraVoice's GitHub releases. Android asks before installing.")
     private val release = mutableStateOf<UpdateManager.Release?>(null)
 
@@ -93,16 +99,43 @@ class MainActivity : ComponentActivity() {
         try { ListeningService.start(this) } catch (e: Exception) { notice.value = "Listening couldn't start: ${e.message}" }
     }
 
+    private fun installed() = packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown"
+
     private fun checkUpdates() = background("Checking for updates", updateStatus) {
         val found = UpdateManager.latest()
         runOnUiThread { release.value = found }
-        if (found == null) "No release has been published yet." else "Latest release: ${found.label}"
+        when {
+            found == null -> "No release has been published yet. Builds from GitHub Actions aren't offered here."
+            !UpdateManager.isNewer(found.label, installed()) -> { runOnUiThread { release.value = null }; "You have the newest release." }
+            else -> "Version ${found.label} is available."
+        }
+    }
+
+    /** Text shared or selected in another app becomes a draft. It is never sent by itself. */
+    private fun receive(intent: Intent?) {
+        val text = when (intent?.action) {
+            Intent.ACTION_SEND -> intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
+            Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
+            else -> null
+        }?.toString()?.trim()
+        if (!text.isNullOrEmpty()) { draft.value = text.take(4000); tab.intValue = Tab.HOME.ordinal }
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); receive(intent) }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("tab", tab.intValue)
+        outState.putString("draft", draft.value)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(AndroidColor.TRANSPARENT), SystemBarStyle.dark(AndroidColor.TRANSPARENT))
         VoiceDiagnostics.deleteOldFile(this)
+        tab.intValue = savedInstanceState?.getInt("tab") ?: 0
+        draft.value = savedInstanceState?.getString("draft").orEmpty()
+        if (savedInstanceState == null) receive(intent)
         runCatching { ModelInstall.recover(filesDir) }
             .onSuccess { modelReady.value = ModelInstall.isComplete(it) }
             .onFailure { modelStatus.value = "The speech model couldn't be restored: ${it.message}" }
@@ -111,10 +144,10 @@ class MainActivity : ComponentActivity() {
         }
         Usage.load(this)
         val prefs = VoiceSettings.prefs(this)
-        val version = packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown"
+        val version = installed()
         setContent {
             var theme by remember { mutableStateOf(prefs.getString("theme", null) ?: Themes.palettes.first().id) }
-            var tab by rememberSaveable { mutableIntStateOf(0) }
+            var tab by this.tab
             AstraTheme(Themes.palettes.firstOrNull { it.id == theme } ?: Themes.palettes.first()) {
                 Scaffold(bottomBar = {
                     NavigationBar {
@@ -135,15 +168,19 @@ class MainActivity : ComponentActivity() {
                                         onImport = { picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
                                         onStart = ::start, onStop = { ListeningService.stop(this@MainActivity) })
                                     LimitWarning()
+                                    AskCard(draft.value) { draft.value = it }
                                     LastReplyCard()
                                 }
                                 Tab.ASSISTANTS -> (Assistants.all + Assistants.pip).forEach { when (it.id) { Assistants.COFFEETALK -> CoffeeTalkCard(it); Assistants.PIP -> PipCard(it); else -> ProviderCard(it) } }
                                 Tab.ROUNDTABLE -> { RoundtableScreen(); DebateCard() }
                                 Tab.CHATS -> ChatsScreen()
                                 Tab.SETTINGS -> {
+                                    ReplyModeCard()
                                     SensitivityCard()
+                                    ListeningOptionsCard()
                                     ReplyLengthCard()
                                     UsageCard()
+                                    PipCardSettings()
                                     AppearanceCard(theme) { theme = it; prefs.edit().putString("theme", it).apply() }
                                     UpdatesCard(updateStatus.value, release.value != null, ::checkUpdates) {
                                         release.value?.let { item -> background("Downloading and checking the update", updateStatus) { UpdateManager.downloadAndInstall(this@MainActivity, item) } }

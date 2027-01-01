@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.kabifff.astravoice.features.Assistants
 import com.kabifff.astravoice.features.Persona
+import com.kabifff.astravoice.features.ReplyMode
 import com.kabifff.astravoice.features.WakeSensitivity
 
 /** One place for the settings keys shared by the service and the screens. Existing keys are kept so upgrades lose nothing. */
@@ -63,4 +64,16 @@ object VoiceSettings {
     fun setDebateRounds(context: Context, rounds: Int) = prefs(context).edit().putInt("debate_rounds", rounds).apply()
     fun debateTokens(context: Context): Long = prefs(context).getLong("debate_tokens", 20_000)
     fun setDebateTokens(context: Context, tokens: Long) = prefs(context).edit().putLong("debate_tokens", tokens).apply()
+
+    fun replyMode(context: Context): ReplyMode = ReplyMode.of(prefs(context).getString("reply_mode", null))
+    fun setReplyMode(context: Context, mode: ReplyMode) = prefs(context).edit().putString("reply_mode", mode.name).apply()
+
+    fun savesBattery(context: Context): Boolean = prefs(context).getBoolean("save_battery", false)
+    fun setSavesBattery(context: Context, on: Boolean) = prefs(context).edit().putBoolean("save_battery", on).apply()
+    fun usesHeadset(context: Context): Boolean = prefs(context).getBoolean("headset_microphone", false)
+    fun setUsesHeadset(context: Context, on: Boolean) = prefs(context).edit().putBoolean("headset_microphone", on).apply()
+    fun interruptible(context: Context): Boolean = prefs(context).getBoolean("voice_interrupt", false)
+    fun setInterruptible(context: Context, on: Boolean) = prefs(context).edit().putBoolean("voice_interrupt", on).apply()
+    fun still(context: Context): Boolean = prefs(context).getBoolean("still_pip", false)
+    fun setStill(context: Context, on: Boolean) = prefs(context).edit().putBoolean("still_pip", on).apply()
 }

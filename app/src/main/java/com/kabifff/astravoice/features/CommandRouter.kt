@@ -10,6 +10,7 @@ sealed interface PipCommand {
     data class AskEveryone(val question: String) : PipCommand
     /** An empty question means the assistant should wait for one. */
     data class Ask(val assistant: String, val question: String) : PipCommand
+    data class Speak(val mode: ReplyMode) : PipCommand
     data object CompareAnswers : PipCommand
     data class Debate(val topic: String) : PipCommand
     /** Not a command, so Pip passes it to an assistant. */
@@ -20,6 +21,9 @@ sealed interface PipCommand {
 /** Understands Pip's few commands. Pure; the service carries them out. */
 object CommandRouter {
     private val phrases = mapOf(
+        PipCommand.Speak(ReplyMode.WHISPER) to setOf("whisper", "whisper mode", "speak quietly"),
+        PipCommand.Speak(ReplyMode.SILENT) to setOf("text only", "stop talking", "silent mode", "be silent"),
+        PipCommand.Speak(ReplyMode.NORMAL) to setOf("speak normally", "speak up", "normal mode", "talk to me"),
         PipCommand.StopListening to setOf("stop listening", "stop", "go to sleep", "good night", "goodnight"),
         PipCommand.Time to setOf("what time is it", "whats the time", "what is the time", "tell me the time"),
         PipCommand.Date to setOf("what day is it", "whats the date", "what is the date", "what is todays date", "whats todays date"),

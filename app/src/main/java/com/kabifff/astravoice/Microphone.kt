@@ -1,6 +1,7 @@
 package com.kabifff.astravoice
 
 import android.annotation.SuppressLint
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -13,7 +14,12 @@ fun interface AudioInput { fun run(events: Microphone.Events) }
  * Reads 16 kHz speech audio and reopens the microphone when Android takes it away. A lost input makes every later read
  * fail at once, so without reopening, listening looks alive but never hears anything again.
  */
-class Microphone(private val running: () -> Boolean) : AudioInput {
+class Microphone(private val preferred: () -> AudioDeviceInfo? = { null }, private val running: () -> Boolean) : AudioInput {
+    @Volatile private var reopen = false
+
+    /** Opens the microphone again, for example through a headset that just connected. */
+    fun reopen() { reopen = true }
+
     /** What the service needs to know while audio flows. */
     interface Events {
         fun opened(source: String)
@@ -29,6 +35,7 @@ class Microphone(private val running: () -> Boolean) : AudioInput {
         val record = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum * 2, 16_384))
         try {
             check(record.state == AudioRecord.STATE_INITIALIZED) { "The microphone is in use" }
+            preferred()?.let(record::setPreferredDevice)
             record.startRecording()
             check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "The microphone is in use" }
             return record
@@ -40,6 +47,7 @@ class Microphone(private val running: () -> Boolean) : AudioInput {
         while (running()) {
             var record: AudioRecord? = null
             try {
+                reopen = false
                 record = open()
                 pump(record, events) { failures = 0 }
             } catch (_: Exception) {
@@ -48,6 +56,7 @@ class Microphone(private val running: () -> Boolean) : AudioInput {
                 record?.let { runCatching { it.stop() }; it.release() }
             }
             if (!running()) return
+            if (reopen) continue
             val wait = retryDelay(failures++)
             events.lost(wait)
             val until = System.nanoTime() + wait * 1_000_000
@@ -60,7 +69,7 @@ class Microphone(private val running: () -> Boolean) : AudioInput {
         var source = ""
         var nextReport = 0L
         var empty = 0
-        while (running()) {
+        while (running() && !reopen) {
             val n = record.read(data, 0, data.size)
             if (n < 0) return
             if (n == 0) { if (++empty > 50) return; Thread.sleep(10); continue }
@@ -84,14 +93,19 @@ class Microphone(private val running: () -> Boolean) : AudioInput {
 
         /** Loudness from 0 to 100, scaled so normal speech near the phone lands mid-range. */
         fun level(data: ByteArray, size: Int): Int {
+            if (size < 2) return 0
+            return (loudness(data, size) / 32768.0 * 400).toInt().coerceIn(0, 100)
+        }
+
+        fun loudness(data: ByteArray, size: Int): Double {
             val samples = size / 2
-            if (samples == 0) return 0
+            if (samples == 0) return 0.0
             var sum = 0.0
             for (i in 0 until samples) {
                 val sample = ((data[2 * i + 1].toInt() shl 8) or (data[2 * i].toInt() and 255)).toDouble()
                 sum += sample * sample
             }
-            return (sqrt(sum / samples) / 32768.0 * 400).toInt().coerceIn(0, 100)
+            return sqrt(sum / samples)
         }
     }
 }

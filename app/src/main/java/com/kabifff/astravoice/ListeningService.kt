@@ -10,15 +10,20 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioDeviceInfo
 import android.os.IBinder
 import androidx.annotation.VisibleForTesting
 import com.kabifff.astravoice.features.Assistants
 import com.kabifff.astravoice.features.CommandRouter
 import com.kabifff.astravoice.features.Heard
 import com.kabifff.astravoice.features.PipCommand
+import com.kabifff.astravoice.features.PipMood
+import com.kabifff.astravoice.features.ReplyMode
 import com.kabifff.astravoice.features.Route
 import com.kabifff.astravoice.features.Routing
+import com.kabifff.astravoice.features.SpeechGate
 import com.kabifff.astravoice.features.Statement
+import com.kabifff.astravoice.features.WakeMatcher
 import com.kabifff.astravoice.features.WakeSession
 import org.json.JSONObject
 import org.vosk.Model
@@ -44,6 +49,12 @@ import java.util.concurrent.atomic.AtomicInteger
 class ListeningService : Service() {
     @Volatile private var running = false
     @Volatile private var turn = 0
+    @Volatile private var paused = false
+    private val pauseLock = Object()
+    /** What went wrong in the current turn, for Pip to show. */
+    @Volatile private var trouble: PipMood? = null
+    @Volatile private var reopen: () -> Unit = {}
+    private val headset by lazy { HeadsetMicrophone(this) { reopen() } }
     private val turns = AtomicInteger()
     private val session = WakeSession()
     private lateinit var speaker: Speaker
@@ -69,6 +80,7 @@ class ListeningService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             STOP -> { stopSelf(); return START_NOT_STICKY }
+            PAUSE, RESUME -> { if (running) pause(intent.action == PAUSE) else stopSelf(); return START_NOT_STICKY }
             SKIP -> { if (!running) stopSelf() else if (speaking) speaker.stop() else { onCancel(); resume(turn) }; return START_NOT_STICKY }
         }
         if (running) return START_NOT_STICKY
@@ -82,6 +94,8 @@ class ListeningService : Service() {
         }
         running = true
         VoiceDiagnostics.update { VoiceDiagnostics.Snapshot(running = true, state = "Loading the speech model") }
+        ListeningWidget.refresh(this)
+        if (VoiceSettings.usesHeadset(this)) headset.start()
         Thread(::listen, "astravoice-listen").start()
         return START_NOT_STICKY
     }
@@ -91,9 +105,12 @@ class ListeningService : Service() {
         turn = 0
         onCancel()
         worker.shutdownNow()
+        headset.stop()
+        synchronized(pauseLock) { pauseLock.notifyAll() }
         speaker.shutdown()
         getSystemService(NotificationManager::class.java).cancel(NOTE)
-        VoiceDiagnostics.update { it.copy(running = false, state = "Stopped", level = 0) }
+        VoiceDiagnostics.update { it.copy(running = false, paused = false, state = "Stopped", level = 0, mood = PipMood.SLEEPING) }
+        ListeningWidget.refresh(this)
         super.onDestroy()
     }
 
@@ -113,8 +130,29 @@ class ListeningService : Service() {
         }
     }
 
-    private fun hear(recognizer: Recognizer) = input { running }.run(object : Microphone.Events {
-        private var paused = false
+    /** Pausing releases the microphone completely, so Android's microphone indicator goes off too. */
+    private fun pause(on: Boolean) {
+        if (paused == on) return
+        if (on && turn != 0) { onCancel(); speaker.stop(); resume(turn) }
+        paused = on
+        if (!on) synchronized(pauseLock) { pauseLock.notifyAll() }
+        VoiceDiagnostics.update { it.copy(paused = on, level = 0) }
+        show(if (on) "Paused" else LISTENING, if (on) PipMood.PAUSED else PipMood.LISTENING)
+        ListeningWidget.refresh(this)
+    }
+
+    private fun hear(recognizer: Recognizer) {
+        while (running) {
+            if (paused) { synchronized(pauseLock) { while (running && paused) pauseLock.wait() }; recognizer.reset() }
+            else input(headset::input) { running && !paused }.also { source -> reopen = { (source as? Microphone)?.reopen() } }.run(events(recognizer))
+        }
+    }
+
+    private fun events(recognizer: Recognizer) = object : Microphone.Events {
+        private val gate = if (VoiceSettings.savesBattery(this@ListeningService)) SpeechGate() else null
+        private var muted = false
+        private var asked = false
+        private var interruptible = false
         private var silent = false
 
         override fun opened(source: String) {
@@ -133,17 +171,37 @@ class ListeningService : Service() {
 
         override fun audio(data: ByteArray, size: Int) {
             // Recognition pauses during a turn so the phone doesn't answer its own voice.
-            if (turn != 0) { paused = true; return }
-            if (paused) { recognizer.reset(); paused = false }
-            if (recognizer.acceptWaveForm(data, size)) phrase(JSONObject(recognizer.result).optString("text"))
+            if (turn != 0) {
+                // Through the loudspeaker the reply drowns out the command (measured with real recognition), so only with headphones.
+                if (!asked && speaking) { asked = true; interruptible = VoiceSettings.interruptible(this@ListeningService) && headphones(this@ListeningService) }
+                if (speaking && interruptible) interrupt(data, size) else muted = true
+                return
+            }
+            asked = false
+            if (muted) { recognizer.reset(); muted = false }
+            val parts = gate?.pass(data.copyOf(size), Microphone.loudness(data, size)) ?: listOf(data)
+            parts.forEach { part -> if (turn == 0 && recognizer.acceptWaveForm(part, minOf(size, part.size))) phrase(JSONObject(recognizer.result).optString("text")) }
+        }
+
+        /** Listens only for "Hey Pip, stop" while a reply plays. */
+        private fun interrupt(data: ByteArray, size: Int) {
+            if (!muted) { recognizer.reset(); muted = true }
+            val done = recognizer.acceptWaveForm(data, size)
+            val heard = if (done) JSONObject(recognizer.result).optString("text") else JSONObject(recognizer.partialResult).optString("partial")
+            if (!WakeMatcher.interrupts(heard, VoiceSettings.wakes(this@ListeningService).getValue(Assistants.PIP))) return
+            VoiceDiagnostics.update { it.copy(words = heard.takeLast(160)) }
+            val mine = turn
+            onCancel()
+            resume(mine)
+            speaker.stop()
         }
 
         override fun lost(retryMs: Long) {
             recognizer.reset()
             VoiceDiagnostics.update { it.copy(level = 0) }
-            if (turn == 0) show("Microphone unavailable. Trying again")
+            if (turn == 0) show("Microphone unavailable. Trying again", PipMood.TROUBLE)
         }
-    })
+    }
 
     private fun phrase(spoken: String) {
         if (spoken.isBlank()) return
@@ -153,7 +211,7 @@ class ListeningService : Service() {
             is Heard.Activated -> {
                 activated(heard.assistant)
                 handoff = if (handsOff(heard.assistant)) CoffeeTalkBridge.action(this, "") else null
-                show("${heard.assistant} is listening. Ask a question")
+                show("${heard.assistant} is listening. Ask a question", PipMood.WAKE)
             }
             is Heard.Question -> {
                 if (heard.justActivated) activated(heard.assistant)
@@ -194,7 +252,11 @@ class ListeningService : Service() {
             is PipCommand.Ask -> if (command.question.isNotEmpty()) question(command.assistant, command.question) else {
                 session.expect(command.assistant, System.currentTimeMillis())
                 activated(command.assistant)
-                show("${command.assistant} is listening. Ask a question")
+                show("${command.assistant} is listening. Ask a question", PipMood.WAKE)
+            }
+            is PipCommand.Speak -> {
+                VoiceSettings.setReplyMode(this, command.mode)
+                say(Assistants.PIP, if (command.mode == ReplyMode.SILENT) "Replies now appear on screen only." else if (command.mode == ReplyMode.WHISPER) "Okay, quietly." else "Okay, speaking normally.")
             }
             PipCommand.CompareAnswers -> compare()
             is PipCommand.Debate -> debate(command.topic)
@@ -250,7 +312,7 @@ class ListeningService : Service() {
         catch (e: IllegalArgumentException) { say(Assistants.PIP, e.message.orEmpty(), failed = true); return }
         if (Debate.state.value.running) { say(Assistants.PIP, "A debate is already running.", failed = true); return }
         val said = LinkedBlockingQueue<Statement>(); val over = CountDownLatch(1)
-        series("Debating: $topic", stop = Debate::cancel, start = {
+        series("Holding a debate", stop = Debate::cancel, start = {
             worker.execute { try { Debate.run(plan, { who, prompt, system -> Answers.once(this, who, prompt, system) }, said::add) } finally { over.countDown() } }
         }) {
             val finished = over.count == 0L
@@ -283,11 +345,12 @@ class ListeningService : Service() {
                     VoiceDiagnostics.update { it.copy(reply = lastReply.orEmpty()) }
                     val spoken = CountDownLatch(1)
                     speaking = true
-                    show("${piece.first} is speaking")
-                    speaker.speak(piece.second) { spoken.countDown() }
+                    show("${piece.first} is speaking", PipMood.SPEAKING)
+                    speaker.speak(piece.second, VoiceSettings.replyMode(this)) { spoken.countDown() }
                     spoken.await()
+                    if (turn != mine) return@execute
                     speaking = false
-                    if (turn == mine) show("Waiting for more")
+                    show("Waiting for more", PipMood.THINKING)
                 }
             } catch (_: InterruptedException) { /* Listening was stopped. */
             } catch (e: Exception) { VoiceDiagnostics.error(e.message ?: "That didn't work.") }
@@ -306,6 +369,7 @@ class ListeningService : Service() {
                 if (turn != mine) return@execute
                 result.onSuccess { speak(mine, it) }.onFailure {
                     val reason = it.message ?: "The request failed."
+                    trouble = if (reason == AiClient.OFFLINE) PipMood.OFFLINE else PipMood.TROUBLE
                     SoundFeedback.play(assistant, false)
                     VoiceDiagnostics.error(reason)
                     speak(mine, reason)
@@ -316,15 +380,18 @@ class ListeningService : Service() {
 
     private fun say(assistant: String, text: String, failed: Boolean = false) {
         if (failed) SoundFeedback.play(assistant, false)
-        speak(begin("Speaking"), text)
+        val mine = begin("Speaking")
+        if (failed) trouble = PipMood.TROUBLE
+        speak(mine, text)
     }
 
     private fun begin(status: String): Int {
         handoff = null
         onCancel = {}
+        trouble = null
         val mine = turns.incrementAndGet()
         turn = mine
-        show(status)
+        show(status, PipMood.THINKING)
         return mine
     }
 
@@ -332,8 +399,8 @@ class ListeningService : Service() {
         VoiceDiagnostics.update { it.copy(reply = text) }
         lastReply = text
         speaking = true
-        show("Speaking")
-        speaker.speak(text) { problem ->
+        show("Speaking", trouble ?: PipMood.SPEAKING)
+        speaker.speak(text, VoiceSettings.replyMode(this)) { problem ->
             if (problem != null) VoiceDiagnostics.error(problem)
             resume(mine)
         }
@@ -343,14 +410,14 @@ class ListeningService : Service() {
         if (turn != mine) return
         speaking = false
         turn = 0
-        show(LISTENING)
+        show(LISTENING, trouble ?: PipMood.HAPPY)
     }
 
     // --- Notification ---
 
-    private fun show(text: String) {
+    private fun show(text: String, mood: PipMood = PipMood.LISTENING) {
         if (!running) return
-        VoiceDiagnostics.update { it.copy(state = text) }
+        VoiceDiagnostics.update { it.copy(state = text, mood = mood) }
         getSystemService(NotificationManager::class.java).notify(NOTE, notification(text))
     }
 
@@ -358,14 +425,15 @@ class ListeningService : Service() {
         val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val builder = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_mic)
             .setContentTitle("AstraVoice").setContentText(text).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC) // Controls work on the lock screen. The text never holds questions or answers.
         if (turn != 0) builder.addAction(button(if (speaking) "Skip reply" else "Cancel question", SKIP, 3))
         handoff?.let(builder::addAction)
+        builder.addAction(if (paused) button("Resume", RESUME, 4) else button("Pause", PAUSE, 5))
         return builder.addAction(button("Stop listening", STOP, 1)).build()
     }
 
     private fun button(label: String, action: String, code: Int): Notification.Action {
-        val intent = Intent(this, ListeningService::class.java).setAction(action)
-        return Notification.Action.Builder(null, label, PendingIntent.getService(this, code, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()
+        return Notification.Action.Builder(null, label, control(this, action, code)).build()
     }
 
     companion object {
@@ -373,11 +441,18 @@ class ListeningService : Service() {
         private val End = Pair("", "")
         private const val CHANNEL = "listen"
         private const val NOTE = 101
-        private const val STOP = "STOP"
+        const val STOP = "STOP"
+        const val PAUSE = "PAUSE"
+        const val RESUME = "RESUME"
         private const val SKIP = "SKIP"
         private const val LISTENING = "Listening for a wake phrase"
 
-        @VisibleForTesting internal var input: (() -> Boolean) -> AudioInput = ::Microphone
+        @VisibleForTesting internal var headphones: (Context) -> Boolean = HeadsetMicrophone::headphonesConnected
+        @VisibleForTesting internal var input: (preferred: () -> AudioDeviceInfo?, running: () -> Boolean) -> AudioInput = ::Microphone
+
+        /** Works only while the service runs, which is when its buttons are shown. */
+        fun control(context: Context, action: String, code: Int = action.hashCode()): PendingIntent = PendingIntent.getService(context, code,
+            Intent(context, ListeningService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
         fun start(context: Context) { context.startForegroundService(Intent(context, ListeningService::class.java)) }
         fun stop(context: Context) { context.stopService(Intent(context, ListeningService::class.java)) }

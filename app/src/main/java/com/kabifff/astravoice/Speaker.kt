@@ -4,17 +4,19 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import com.kabifff.astravoice.features.ReplyMode
 import com.kabifff.astravoice.features.SpeechText
 
 /**
  * Speaks replies and always reports back exactly once. Listening is paused while something is spoken, so a speech engine
  * that fails to start or never says it finished must not leave the service deaf.
  */
-class Speaker(context: Context) {
+class Speaker(private val context: Context) {
     private class Job(val parts: List<String>, val done: (error: String?) -> Unit)
 
     private val main = Handler(Looper.getMainLooper())
@@ -24,11 +26,14 @@ class Speaker(context: Context) {
     private var engineState = STARTING
     private var job: Job? = null
     private var serial = 0
+    private var volume = 1f
     private val watchdog = Runnable { finish("The phone's text-to-speech didn't respond. Check it in Android settings.") }
     private val engine: TextToSpeech = TextToSpeech(context) { status -> main.post { started(status) } }
 
-    fun speak(text: String, done: (error: String?) -> Unit) = main.post {
+    fun speak(text: String, mode: ReplyMode = ReplyMode.NORMAL, done: (error: String?) -> Unit) = main.post {
         finish(null)
+        if (!mode.speaks(HeadsetMicrophone.headphonesConnected(context))) { done(null); return@post }
+        volume = mode.volume
         val parts = SpeechText.parts(text)
         if (parts.isEmpty()) { done(null); return@post }
         job = Job(parts, done)
@@ -69,7 +74,7 @@ class Speaker(context: Context) {
         main.postDelayed(watchdog, 15_000L + current.parts.sumOf { it.length } * 200L)
         current.parts.forEachIndexed { i, part ->
             val queue = if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            if (job === current && engine.speak(part, queue, null, "$serial-$i") == TextToSpeech.ERROR) finish("The reply couldn't be spoken.")
+            if (job === current && engine.speak(part, queue, Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume) }, "$serial-$i") == TextToSpeech.ERROR) finish("The reply couldn't be spoken.")
         }
     }
 
