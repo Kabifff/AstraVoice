@@ -6,11 +6,14 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import kotlin.math.sqrt
 
+/** Where speech audio comes from. Only tests replace the microphone. */
+fun interface AudioInput { fun run(events: Microphone.Events) }
+
 /**
  * Reads 16 kHz speech audio and reopens the microphone when Android takes it away. A lost input makes every later read
  * fail at once, so without reopening, listening looks alive but never hears anything again.
  */
-class Microphone(private val running: () -> Boolean) {
+class Microphone(private val running: () -> Boolean) : AudioInput {
     /** What the service needs to know while audio flows. */
     interface Events {
         fun opened(source: String)
@@ -32,7 +35,7 @@ class Microphone(private val running: () -> Boolean) {
         } catch (e: Exception) { record.release(); throw e }
     }
 
-    fun run(events: Events) {
+    override fun run(events: Events) {
         var failures = 0
         while (running()) {
             var record: AudioRecord? = null

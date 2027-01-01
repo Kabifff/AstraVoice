@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import androidx.annotation.VisibleForTesting
 import com.kabifff.astravoice.features.Assistants
 import com.kabifff.astravoice.features.CommandRouter
 import com.kabifff.astravoice.features.Heard
@@ -106,7 +107,7 @@ class ListeningService : Service() {
         }
     }
 
-    private fun hear(recognizer: Recognizer) = Microphone { running }.run(object : Microphone.Events {
+    private fun hear(recognizer: Recognizer) = input { running }.run(object : Microphone.Events {
         private var paused = false
         private var silent = false
 
@@ -297,6 +298,8 @@ class ListeningService : Service() {
         private const val STOP = "STOP"
         private const val SKIP = "SKIP"
         private const val LISTENING = "Listening for a wake phrase"
+
+        @VisibleForTesting internal var input: (() -> Boolean) -> AudioInput = ::Microphone
 
         fun start(context: Context) { context.startForegroundService(Intent(context, ListeningService::class.java)) }
         fun stop(context: Context) { context.stopService(Intent(context, ListeningService::class.java)) }
