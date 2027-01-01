@@ -1,18 +1,26 @@
 package com.kabifff.astravoice
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 
-/** Volatile, local-only diagnostic snapshot; no raw microphone audio is stored. */
+/**
+ * What the listening service is doing right now. Held in memory only: it includes recognized words, which must never
+ * reach storage. Microphone audio is never kept at all.
+ */
 object VoiceDiagnostics {
- private const val FILE = "voice_diagnostics"
- fun write(context: Context, state: String? = null, source: String? = null, level: Int? = null, words: String? = null, wake: String? = null, error: String? = null) {
-  val edit = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
-  if (state != null) edit.putString("state", state)
-  if (source != null) edit.putString("source", source)
-  if (level != null) edit.putInt("level", level.coerceIn(0, 100))
-  if (words != null) edit.putString("words", words.take(160))
-  if (wake != null) edit.putString("wake", wake)
-  if (error != null) edit.putString("error", error.take(160))
-  edit.putLong("updated", System.currentTimeMillis()).apply()
- }
+    data class Snapshot(
+        val running: Boolean = false, val state: String = "Stopped", val source: String = "", val level: Int = 0,
+        val words: String = "", val wake: String = "", val error: String = "", val reply: String = "",
+    )
+
+    private val live = MutableStateFlow(Snapshot())
+    val snapshot: StateFlow<Snapshot> = live
+
+    fun update(change: (Snapshot) -> Snapshot) = live.update { change(it) }
+    fun error(message: String) = update { it.copy(error = message.take(240)) }
+
+    /** Versions up to 0.2.1 wrote recognized words to a settings file. */
+    fun deleteOldFile(context: Context) { context.deleteSharedPreferences("voice_diagnostics") }
 }

@@ -5,32 +5,24 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 
-/** CoffeeTalk is a separate installed Android app, not an AI API provider. */
+/** Hands a question to the separately installed CoffeeTalk app, for when direct replies are off. */
 object CoffeeTalkBridge {
-    private const val PACKAGE = "org.kaffeprat.app"
-    const val NAME = "CoffeeTalk"
-    const val DEFAULT_WAKE = "Hey CoffeeTalk"
+    /** Current ID first. CoffeeTalk was called Kaffeprat before, and older installs keep that ID. */
+    private val packages = listOf("org.coffeetalk.app", "org.kaffeprat.app")
 
-    fun normalized(text: String): String = text.lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
+    fun installedPackage(context: Context): String? =
+        packages.firstOrNull { context.packageManager.getLaunchIntentForPackage(it) != null }
 
-    fun match(context: Context, recognized: String): String? {
-        val wake = normalized(context.getSharedPreferences("settings", Context.MODE_PRIVATE).getString(NAME, DEFAULT_WAKE) ?: DEFAULT_WAKE)
-        val text = normalized(recognized)
-        return if (wake.isNotEmpty() && (text == wake || text.startsWith("$wake "))) text.removePrefix(wake).trim() else null
-    }
-
-    /** ACTION_SEND is supported by CoffeeTalk's manifest; the user completes handoff in CoffeeTalk. */
-    fun pendingHandoff(context: Context, text: String): PendingIntent {
+    /** Null when CoffeeTalk isn't installed. The user completes the handoff inside CoffeeTalk. */
+    fun action(context: Context, text: String): Notification.Action? {
+        val target = installedPackage(context) ?: return null
         val intent = if (text.isNotBlank()) {
-            Intent(Intent.ACTION_SEND).setType("text/plain").setPackage(PACKAGE).putExtra(Intent.EXTRA_TEXT, text.take(4000))
+            Intent(Intent.ACTION_SEND).setType("text/plain").setPackage(target).putExtra(Intent.EXTRA_TEXT, text.take(4000))
         } else {
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(PACKAGE)
+            context.packageManager.getLaunchIntentForPackage(target) ?: return null
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return PendingIntent.getActivity(context, 431, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(context, 431, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Action.Builder(null, "Open CoffeeTalk", open).build()
     }
-
-    fun action(context: Context, text: String): Notification.Action = Notification.Action.Builder(
-        null, "Open CoffeeTalk", pendingHandoff(context, text)
-    ).build()
 }

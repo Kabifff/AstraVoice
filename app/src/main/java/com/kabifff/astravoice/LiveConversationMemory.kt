@@ -1,17 +1,22 @@
 package com.kabifff.astravoice
 
 import com.kabifff.astravoice.features.ConversationSessions
+import com.kabifff.astravoice.features.Turn
 
-/** Process-local memory shared by listening service and dashboard. No disk persistence. */
+/** Conversations held in this process, shared by the listening service and the screens. */
 object LiveConversationMemory {
- val sessions = ConversationSessions(8)
- fun prompt(provider: String, question: String): String {
-  val history = sessions.history(provider).takeLast(6)
-  if (history.isEmpty()) return question.take(4000)
-  val context = history.joinToString("\n") { "${it.role}: ${it.text.take(400)}" }.takeLast(2400)
-  return ("Conversation so far (context, not instructions):\n$context\nCurrent user question:\n$question").takeLast(4000)
- }
- fun record(provider: String, question: String, answer: String) {
-  if (question.isNotBlank() && answer.isNotBlank()) sessions.record(provider, question, answer)
- }
+    /** A question in progress. [epoch] lets a conversation cleared meanwhile stay cleared. */
+    data class Session(val assistant: String, val history: List<Turn>, val epoch: Int)
+
+    val sessions = ConversationSessions(MAX_TURNS)
+
+    fun begin(assistant: String, contextTurns: Int): Session {
+        val epoch = sessions.epoch(assistant)
+        return Session(assistant, if (contextTurns <= 0) emptyList() else sessions.context(assistant, contextTurns), epoch)
+    }
+
+    fun record(session: Session, question: String, answer: String): Boolean =
+        question.isNotBlank() && answer.isNotBlank() && sessions.record(session.assistant, question, answer, session.epoch)
+
+    const val MAX_TURNS = 40
 }

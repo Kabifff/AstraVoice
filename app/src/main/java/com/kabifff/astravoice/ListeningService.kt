@@ -1,140 +1,244 @@
 package com.kabifff.astravoice
-import android.app.*
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
-import android.media.*
 import android.os.IBinder
-import android.speech.tts.TextToSpeech
+import com.kabifff.astravoice.features.Assistants
+import com.kabifff.astravoice.features.Heard
+import com.kabifff.astravoice.features.WakeSession
+import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
-import org.json.JSONObject
-import java.io.File
-import kotlin.math.sqrt
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicInteger
 
-class ListeningService: Service() {
- @Volatile private var running = false
- @Volatile private var busy = false
- private var record: AudioRecord? = null
- private var tts: TextToSpeech? = null
- private var selected: String? = null
- private var expires = 0L
- private var coffeeHandoff: String? = null
- override fun onBind(intent: Intent?): IBinder? = null
- override fun onCreate() { super.onCreate(); getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("listen", "AstraVoice", NotificationManager.IMPORTANCE_LOW)); tts = TextToSpeech(this) {} }
- private fun status(text:String) {
-  VoiceDiagnostics.write(this, state=text)
-  val stop = PendingIntent.getService(this, 1, Intent(this, ListeningService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-  val builder = Notification.Builder(this,"listen").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("AstraVoice").setContentText(text).setOngoing(true).addAction(Notification.Action.Builder(null,"Stop",stop).build())
-  coffeeHandoff?.let { builder.addAction(CoffeeTalkBridge.action(this, it)) }
-  startForeground(101,builder.build(),ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
- }
- override fun onStartCommand(intent:Intent?, flags:Int, startId:Int):Int {
-  if(intent?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
-  if(!running) { running=true; coffeeHandoff=null; VoiceDiagnostics.write(this, error="", words="", wake=""); status("Loading offline model"); Thread { listen() }.start() }
-  return START_NOT_STICKY
- }
- private fun norm(s:String)=s.lowercase().replace(Regex("[^\\p{L}\\p{N} ]")," ").replace(Regex("\\s+")," ").trim()
- private fun coffeeDirect() = getSharedPreferences("settings",MODE_PRIVATE).getBoolean("coffeetalk_direct",false)
- private fun coffeeQuestion(text:String) {
-  if (!coffeeDirect()) { coffeeHandoff=text; status("CoffeeTalk ready. Tap Open CoffeeTalk in notification"); return }
-  busy=true; coffeeHandoff=null; status("Asking CoffeeTalk locally")
-  Thread {
-   val answer = try {
-    val result = CoffeeTalkLocalClient.ask(this, LiveConversationMemory.prompt("CoffeeTalk",text))
-    LiveConversationMemory.record("CoffeeTalk",text,result)
-    result
-   } catch(e:Exception) { SoundFeedback.play("CoffeeTalk",false); VoiceDiagnostics.write(this,error=e.message ?: "CoffeeTalk request failed"); "CoffeeTalk error: ${e.message?.take(120)}" }
-   speak(answer)
-  }.start()
- }
- private fun phrase(raw:String) {
-  if(busy) return
-  val text=norm(raw); if(text.isEmpty()) return
-  VoiceDiagnostics.write(this, words=raw)
-  if(selected == CoffeeTalkBridge.NAME && System.currentTimeMillis() < expires) { selected=null; coffeeQuestion(text); return }
-  if(selected != null && System.currentTimeMillis() < expires) { val name=selected!!; selected=null; ask(name,text); return }
-  selected=null
-  val coffee = CoffeeTalkBridge.match(this, raw)
-  if(coffee != null) {
-   selected=CoffeeTalkBridge.NAME; expires=System.currentTimeMillis()+12000
-   VoiceDiagnostics.write(this,wake="CoffeeTalk activated")
-   SoundFeedback.play("CoffeeTalk",true)
-   if(coffee.isNotBlank()) { selected=null; coffeeQuestion(coffee) }
-   else { coffeeHandoff=if(coffeeDirect()) null else ""; status(if(coffeeDirect()) "CoffeeTalk activated. Ask a question" else "CoffeeTalk activated. Tap Open CoffeeTalk") }
-   return
-  }
-  val names=listOf("Claude","Copilot","Gemini","ChatGPT")
-  val defaults=listOf("Computer","Hey Copilot","Hey Gemini","Hey GPT")
-  val prefs=getSharedPreferences("settings",MODE_PRIVATE)
-  for(i in names.indices) {
-   val wake=norm(prefs.getString(names[i],defaults[i]) ?: "")
-   if(wake.isNotEmpty() && (text==wake || text.startsWith("$wake "))) {
-    coffeeHandoff=null; selected=names[i]; expires=System.currentTimeMillis()+12000
-    VoiceDiagnostics.write(this, wake="${names[i]}: $wake")
-    SoundFeedback.play(names[i], true)
-    status("${names[i]} activated")
-    val remainder=text.removePrefix(wake).trim()
-    if(remainder.isNotEmpty()) { selected=null; ask(names[i],remainder) }
-    return
-   }
-  }
- }
- private fun speak(text:String) {
-  busy=true; status("Speaking response")
-  val engine=tts
-  if(engine==null) { busy=false; status("Listening"); return }
-  engine.setOnUtteranceProgressListener(object:android.speech.tts.UtteranceProgressListener() {
-   override fun onStart(id:String?) {}
-   override fun onDone(id:String?) { busy=false; status("Listening") }
-   override fun onError(id:String?) { busy=false; status("Listening") }
-  })
-  if(engine.speak(text.take(3500),TextToSpeech.QUEUE_FLUSH,null,"response")==TextToSpeech.ERROR) { busy=false; status("Listening") }
- }
- private fun ask(name:String,question:String) {
-  if(name=="Copilot") { SoundFeedback.play(name,false); speak("Copilot API is not implemented."); return }
-  val key=SecureKeys(this).get(name)
-  val model=getSharedPreferences("settings",MODE_PRIVATE).getString("model_$name","") ?: ""
-  if(key.isNullOrBlank() || model.isBlank()) { SoundFeedback.play(name,false); speak("Configure $name credentials and model."); return }
-  busy=true; status("Contacting $name")
-  Thread {
-   val answer=try {
-    val result = AiClient.ask(name,model,key,LiveConversationMemory.prompt(name,question))
-    LiveConversationMemory.record(name,question,result)
-    result
-   } catch(e:Exception) { SoundFeedback.play(name,false); VoiceDiagnostics.write(this,error=e.message ?: "AI request failed"); "Request failed: ${e.message?.take(80)}" }
-   speak(answer)
-  }.start()
- }
- private fun listen() {
-  val dir = runCatching { ModelInstall.recover(filesDir) }.getOrElse { status("Unable to recover offline model"); running=false; stopSelf(); return }
-  if(!File(dir,"am").isDirectory || !File(dir,"conf").isDirectory) { status("Import Vosk model first"); running=false; stopSelf(); return }
-  try {
-   Model(dir.absolutePath).use { model -> Recognizer(model,16000f).use { rec ->
-    val min=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)
-    check(min>0)
-    val audio=AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,maxOf(min*2,8192))
-    record=audio; check(audio.state==AudioRecord.STATE_INITIALIZED)
-    audio.startRecording(); status("Listening")
-    val route=audio.routedDevice
-    VoiceDiagnostics.write(this, source=route?.productName?.toString() ?: "Android default microphone")
-    val bytes=ByteArray(4096)
-    var lastLevel=0L
-    while(running) {
-     val n=audio.read(bytes,0,bytes.size)
-     if(n<=0) continue
-     if(System.currentTimeMillis()-lastLevel > 250) {
-      var sum=0.0; var j=0
-      while(j+1<n) { val sample=((bytes[j+1].toInt() shl 8) or (bytes[j].toInt() and 255)).toShort().toInt(); sum+=sample.toDouble()*sample; j+=2 }
-      val rms=if(j>0) sqrt(sum/(j/2))/32768.0 else 0.0
-      VoiceDiagnostics.write(this, level=(rms*400).toInt().coerceIn(0,100))
-      lastLevel=System.currentTimeMillis()
-     }
-     if(busy) { rec.reset(); continue }
-     if(rec.acceptWaveForm(bytes,n)) phrase(JSONObject(rec.result).optString("text"))
+/**
+ * Listens for wake phrases, asks the chosen assistant and speaks the reply.
+ *
+ * Exactly one [turn] is current. Work that finishes after the service stopped, or after a newer turn began, is ignored,
+ * and every path out of a turn ends in [resume], so a failed request can't leave the service deaf.
+ */
+class ListeningService : Service() {
+    @Volatile private var running = false
+    @Volatile private var turn = 0
+    private val turns = AtomicInteger()
+    private val session = WakeSession()
+    private lateinit var speaker: Speaker
+    private lateinit var worker: ExecutorService
+    @Volatile private var handoff: Notification.Action? = null
+    @Volatile private var speaking = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(NotificationChannel(CHANNEL, "Listening", NotificationManager.IMPORTANCE_LOW))
+        speaker = Speaker(this)
+        worker = Executors.newSingleThreadExecutor()
     }
-   } }
-  } catch(e:Exception) { VoiceDiagnostics.write(this,error=e.message ?: "Recognizer failed"); status("Recognizer error: ${e.message?.take(60)}") }
-  finally { record?.let { try { it.stop() } catch(_:Exception) {}; it.release() }; record=null; running=false; stopSelf() }
- }
- override fun onDestroy() { running=false; VoiceDiagnostics.write(this,state="Stopped",level=0); record?.let { try { it.stop() } catch(_:Exception) {} }; tts?.stop(); tts?.shutdown(); super.onDestroy() }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            STOP -> { stopSelf(); return START_NOT_STICKY }
+            SKIP -> { if (running) speaker.stop() else stopSelf(); return START_NOT_STICKY }
+        }
+        if (running) return START_NOT_STICKY
+        try {
+            startForeground(NOTE, notification("Loading the speech model"), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            check(checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) { "Microphone permission is off." }
+        } catch (e: Exception) {
+            VoiceDiagnostics.error("Listening couldn't start: ${e.message}")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        running = true
+        VoiceDiagnostics.update { VoiceDiagnostics.Snapshot(running = true, state = "Loading the speech model") }
+        Thread(::listen, "astravoice-listen").start()
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        running = false
+        turn = 0
+        worker.shutdownNow()
+        speaker.shutdown()
+        getSystemService(NotificationManager::class.java).cancel(NOTE)
+        VoiceDiagnostics.update { it.copy(running = false, state = "Stopped", level = 0) }
+        super.onDestroy()
+    }
+
+    // --- Listening ---
+
+    private fun listen() {
+        try {
+            val folder = ModelInstall.recover(filesDir)
+            check(ModelInstall.isComplete(folder)) { "Import an offline speech model first." }
+            Model(folder.absolutePath).use { model ->
+                Recognizer(model, Microphone.RATE.toFloat()).use { recognizer -> hear(recognizer) }
+            }
+        } catch (e: Throwable) { // A damaged model or missing native library throws an Error, not an Exception.
+            if (running) VoiceDiagnostics.error(e.message ?: "The speech recognizer failed.")
+        } finally {
+            if (running) { running = false; stopSelf() }
+        }
+    }
+
+    private fun hear(recognizer: Recognizer) = Microphone { running }.run(object : Microphone.Events {
+        private var paused = false
+        private var silent = false
+
+        override fun opened(source: String) {
+            VoiceDiagnostics.update { it.copy(source = source) }
+            if (turn == 0) show(LISTENING)
+        }
+
+        override fun level(percent: Int, silenced: Boolean) {
+            VoiceDiagnostics.update { it.copy(level = percent) }
+            if (silenced != silent) {
+                silent = silenced
+                if (turn == 0) show(if (silenced) "Another app is using the microphone" else LISTENING)
+            }
+            if (turn == 0 && session.expired(System.currentTimeMillis())) { handoff = null; show(LISTENING) }
+        }
+
+        override fun audio(data: ByteArray, size: Int) {
+            // Recognition pauses during a turn so the phone doesn't answer its own voice.
+            if (turn != 0) { paused = true; return }
+            if (paused) { recognizer.reset(); paused = false }
+            if (recognizer.acceptWaveForm(data, size)) phrase(JSONObject(recognizer.result).optString("text"))
+        }
+
+        override fun lost(retryMs: Long) {
+            recognizer.reset()
+            VoiceDiagnostics.update { it.copy(level = 0) }
+            if (turn == 0) show("Microphone unavailable. Trying again")
+        }
+    })
+
+    private fun phrase(spoken: String) {
+        if (spoken.isBlank()) return
+        VoiceDiagnostics.update { it.copy(words = spoken.take(160)) }
+        when (val heard = session.hear(spoken, System.currentTimeMillis(), VoiceSettings.wakes(this), VoiceSettings.sensitivity(this))) {
+            Heard.Ignored -> Unit
+            is Heard.Activated -> {
+                activated(heard.assistant)
+                handoff = if (handsOff(heard.assistant)) CoffeeTalkBridge.action(this, "") else null
+                show("${heard.assistant} is listening. Ask a question")
+            }
+            is Heard.Question -> {
+                if (heard.justActivated) activated(heard.assistant)
+                question(heard.assistant, heard.text)
+            }
+        }
+    }
+
+    private fun activated(assistant: String) {
+        VoiceDiagnostics.update { it.copy(wake = assistant, error = "") }
+        SoundFeedback.play(assistant, true)
+    }
+
+    // --- Answering ---
+
+    private fun handsOff(assistant: String) = assistant == Assistants.COFFEETALK && !CoffeeTalkConfig(this).direct
+
+    private fun question(assistant: String, text: String) {
+        if (handsOff(assistant)) {
+            handoff = CoffeeTalkBridge.action(this, text)
+            show(if (handoff == null) "CoffeeTalk isn't installed on this phone" else "Tap Open CoffeeTalk to ask there")
+            return
+        }
+        if (Assistants.find(assistant)?.hasApi != true) { say(assistant, "$assistant doesn't offer a way for other apps to talk to it yet.", failed = true); return }
+        work(assistant, "Asking $assistant") { Answers.ask(this, assistant, text) }
+    }
+
+    /** Runs [job] off the listening thread and speaks what it returns, or why it failed. */
+    private fun work(assistant: String, status: String, job: () -> String) {
+        val mine = begin(status)
+        try {
+            worker.execute {
+                val result = runCatching(job)
+                if (turn != mine) return@execute
+                result.onSuccess { speak(mine, it) }.onFailure {
+                    val reason = it.message ?: "The request failed."
+                    SoundFeedback.play(assistant, false)
+                    VoiceDiagnostics.error(reason)
+                    speak(mine, reason)
+                }
+            }
+        } catch (_: RejectedExecutionException) { resume(mine) }
+    }
+
+    private fun say(assistant: String, text: String, failed: Boolean = false) {
+        if (failed) SoundFeedback.play(assistant, false)
+        speak(begin("Speaking"), text)
+    }
+
+    private fun begin(status: String): Int {
+        handoff = null
+        val mine = turns.incrementAndGet()
+        turn = mine
+        show(status)
+        return mine
+    }
+
+    private fun speak(mine: Int, text: String) {
+        VoiceDiagnostics.update { it.copy(reply = text) }
+        speaking = true
+        show("Speaking")
+        speaker.speak(text) { problem ->
+            if (problem != null) VoiceDiagnostics.error(problem)
+            resume(mine)
+        }
+    }
+
+    private fun resume(mine: Int) {
+        if (turn != mine) return
+        speaking = false
+        turn = 0
+        show(LISTENING)
+    }
+
+    // --- Notification ---
+
+    private fun show(text: String) {
+        if (!running) return
+        VoiceDiagnostics.update { it.copy(state = text) }
+        getSystemService(NotificationManager::class.java).notify(NOTE, notification(text))
+    }
+
+    private fun notification(text: String): Notification {
+        val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val builder = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_mic)
+            .setContentTitle("AstraVoice").setContentText(text).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
+        if (speaking) builder.addAction(button("Skip reply", SKIP, 3))
+        handoff?.let(builder::addAction)
+        return builder.addAction(button("Stop listening", STOP, 1)).build()
+    }
+
+    private fun button(label: String, action: String, code: Int): Notification.Action {
+        val intent = Intent(this, ListeningService::class.java).setAction(action)
+        return Notification.Action.Builder(null, label, PendingIntent.getService(this, code, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()
+    }
+
+    companion object {
+        private const val CHANNEL = "listen"
+        private const val NOTE = 101
+        private const val STOP = "STOP"
+        private const val SKIP = "SKIP"
+        private const val LISTENING = "Listening for a wake phrase"
+
+        fun start(context: Context) { context.startForegroundService(Intent(context, ListeningService::class.java)) }
+        fun stop(context: Context) { context.stopService(Intent(context, ListeningService::class.java)) }
+    }
 }
