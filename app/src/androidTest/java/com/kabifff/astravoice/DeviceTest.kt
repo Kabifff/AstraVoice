@@ -1,6 +1,7 @@
 package com.kabifff.astravoice
 
 import android.Manifest
+import android.app.UiAutomation
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -25,6 +26,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import com.kabifff.astravoice.features.Assistants
 import com.kabifff.astravoice.features.Limits
+import com.kabifff.astravoice.features.Language
 import com.kabifff.astravoice.features.PipMood
 import com.kabifff.astravoice.features.WakeMatcher
 import com.kabifff.astravoice.features.WakeSensitivity
@@ -46,6 +48,7 @@ import org.vosk.Model
 import org.vosk.Recognizer
 import java.io.File
 import java.net.InetAddress
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -95,6 +98,42 @@ class DeviceTest {
         app.onNodeWithText("Cosmic").performScrollTo().performClick()
     }
 
+    @Test fun survivesRotation() {
+        app.onAllNodesWithText("Settings")[0].performClick()
+        val device = InstrumentationRegistry.getInstrumentation().uiAutomation
+        try {
+            device.setRotation(UiAutomation.ROTATION_FREEZE_90); Thread.sleep(1_500)
+            app.onNodeWithText("Wake sensitivity").assertExists()
+            screenshot("rotated")
+        } finally { device.setRotation(UiAutomation.ROTATION_FREEZE_0); Thread.sleep(1_500); device.setRotation(UiAutomation.ROTATION_UNFREEZE) }
+        app.onNodeWithText("Wake sensitivity").assertExists()
+        screenshot("rotated-back")
+    }
+
+    /** Downloads the real Spanish model from Vosk's site, as a user would, then speaks and recognizes Spanish with it. */
+    @Test fun downloadsAndUsesTheSpanishModel() {
+        ModelInstall.delete(context.filesDir, Language.SPANISH)
+        ModelDownload.start(context, Language.SPANISH)
+        waitFor("the download", 240) { !ModelDownload.state.value.busy }
+        assumeTrue("Vosk's site wasn't reachable", "broke off" !in ModelDownload.state.value.message)
+        assertEquals("Español speech model is ready.", ModelDownload.state.value.message)
+        assertFalse("English must stay as it was", ModelInstall.isComplete(File(context.filesDir, "vosk-model-es-previous")))
+        withVoice(Locale("es")) { say ->
+            val report = StringBuilder(); var right = 0
+            Model(File(context.filesDir, "vosk-model-es").path).use { model ->
+                Language.SPANISH.wakes.forEach { (id, wake) ->
+                    val audio = say("$wake, háblame de la luna.")
+                    val heard = Recognizer(model, 16_000f).use { r -> r.acceptWaveForm(audio, audio.size); JSONObject(r.finalResult).optString("text") }
+                    val match = WakeMatcher.best(heard, Language.SPANISH.wakes, WakeSensitivity.BALANCED)
+                    if (match?.first == id) right++
+                    report.append("$id: \"$heard\" -> ${match?.first}\n")
+                }
+            }
+            evidence("recognition-es.txt", report.toString())
+            assertTrue("Too few Spanish phrases recognized:\n$report", right >= Language.SPANISH.wakes.size - 1)
+        }
+    }
+
     @Test fun keysAreEncryptedAndRemovable() {
         val vault = SecureKeys(context)
         vault.put("Test", "kp_secret_value")
@@ -133,12 +172,13 @@ class DeviceTest {
     }
 
     /** Android's own voice, or a skipped test where the device has none. */
-    private fun withVoice(use: (say: (String) -> ShortArray) -> Unit) {
+    private fun withVoice(locale: Locale = Locale.US, use: (say: (String) -> ShortArray) -> Unit) {
         val ready = CountDownLatch(1); var status = TextToSpeech.ERROR
         lateinit var tts: TextToSpeech
         InstrumentationRegistry.getInstrumentation().runOnMainSync { tts = TextToSpeech(context) { status = it; ready.countDown() } }
         assumeTrue("no text-to-speech on this device", ready.await(30, TimeUnit.SECONDS) && status == TextToSpeech.SUCCESS)
         try {
+            assumeTrue("no ${locale.language} voice on this device", tts.setLanguage(locale) >= TextToSpeech.LANG_AVAILABLE)
             use { text ->
                 val file = File(context.cacheDir, "phrase.wav")
                 val done = CountDownLatch(1); var spoken = false

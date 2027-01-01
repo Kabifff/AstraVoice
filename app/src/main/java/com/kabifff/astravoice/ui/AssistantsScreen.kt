@@ -31,12 +31,15 @@ import com.kabifff.astravoice.SecureKeys
 import com.kabifff.astravoice.VoiceSettings
 import com.kabifff.astravoice.features.Assistant
 import com.kabifff.astravoice.features.Assistants
+import com.kabifff.astravoice.features.Language
 import com.kabifff.astravoice.features.Persona
 import com.kabifff.astravoice.features.WakeMatcher
 
 @Composable
 fun WakePhraseField(assistant: Assistant) {
     val context = LocalContext.current
+    val language = remember { VoiceSettings.language(context) }
+    val standard = language.wakes.getValue(assistant.id)
     var phrase by remember { mutableStateOf(VoiceSettings.wakes(context).getValue(assistant.id)) }
     var saved by remember { mutableStateOf(phrase) }
     var message by remember { mutableStateOf("") }
@@ -50,16 +53,16 @@ fun WakePhraseField(assistant: Assistant) {
             cleaned.length > 80 -> "Use 80 characters or fewer."
             rival != null -> "That sounds too much like the phrase for $rival."
             else -> {
-                VoiceSettings.prefs(context).edit().putString(assistant.id, cleaned).apply()
+                VoiceSettings.prefs(context).edit().putString(language.wakeKey(assistant.id), cleaned).apply()
                 phrase = cleaned; saved = cleaned; problem = false
                 "Say \"$cleaned\" to ask ${assistant.id}."
             }
         }
     }
-    OutlinedTextField(phrase, { phrase = it; message = "" }, label = { Text("Wake phrase") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(phrase, { phrase = it; message = "" }, label = { Text("Wake phrase, ${language.label}") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     Row {
         TextButton(enabled = phrase.trim() != saved, onClick = { save(phrase) }) { Text("Save phrase") }
-        if (saved != assistant.defaultWake) TextButton(onClick = { save(assistant.defaultWake) }) { Text("Use \"${assistant.defaultWake}\"") }
+        if (saved != standard) TextButton(onClick = { save(standard) }) { Text("Use \"$standard\"") }
     }
     Feedback(message, problem)
 }
@@ -215,5 +218,7 @@ fun PipCard(assistant: Assistant) = Section("Pip") {
         }
     }
     Note("Start or end a question with \"privately\" to keep it with CoffeeTalk. Pip also runs commands:")
-    listOf("\"Compare the answers\"", "\"Debate remote work\"", "\"Ask everyone about black holes\"", "\"Ask Gemini what rain is\"", "\"What time is it?\"", "\"New conversation\"", "\"Repeat that\"", "\"Stop listening\"").forEach { Text(it) }
+    if (VoiceSettings.language(context) == Language.SPANISH) {
+        listOf("«Pregunta a todos sobre los agujeros negros»", "«Compara las respuestas»", "«Debate sobre el trabajo remoto»", "«¿Qué hora es?»", "«Nueva conversación»", "«Habla bajo»", "«Deja de escuchar»").forEach { Text(it) }
+    } else listOf("\"Compare the answers\"", "\"Debate remote work\"", "\"Ask everyone about black holes\"", "\"Ask Gemini what rain is\"", "\"What time is it?\"", "\"New conversation\"", "\"Repeat that\"", "\"Stop listening\"").forEach { Text(it) }
 }

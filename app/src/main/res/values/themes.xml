@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The dark window keeps the system bars readable before the first frame and while the screen is being rebuilt. -->
+    <style name="Theme.AstraVoice" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#100D24</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

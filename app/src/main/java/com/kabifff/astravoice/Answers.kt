@@ -24,7 +24,9 @@ object Answers {
     fun ask(context: Context, assistant: String, question: String): String {
         val session = LiveConversationMemory.begin(assistant, VoiceSettings.contextTurns(context))
         val system = Persona.system(STYLE, VoiceSettings.persona(context, assistant), VoiceSettings.customPersona(context, assistant))
-        val brief = if (VoiceSettings.replyMode(context) == ReplyMode.WHISPER) "$system\n\n${ReplyMode.BRIEF}" else system
+        val language = VoiceSettings.language(context).instruction
+        val inLanguage = if (language.isEmpty()) system else "$system\n\n$language"
+        val brief = if (VoiceSettings.replyMode(context) == ReplyMode.WHISPER) "$inLanguage\n\n${ReplyMode.BRIEF}" else inLanguage
         val answer = send(context, assistant, question.take(4000), session.history, brief, VoiceSettings.replyTokens(context)).text
         if (LiveConversationMemory.record(session, question, answer)) {
             // A full disk shouldn't cost the user the answer they are waiting for.
@@ -36,7 +38,7 @@ object Answers {
 
     /** Blocking. A single request that neither sees nor changes any conversation. */
     fun once(context: Context, assistant: String, prompt: String, system: String): AiReply =
-        send(context, assistant, prompt, emptyList(), system, VoiceSettings.replyTokens(context).coerceAtMost(2048))
+        send(context, assistant, prompt, emptyList(), "$system ${VoiceSettings.language(context).instruction}".trim(), VoiceSettings.replyTokens(context).coerceAtMost(2048))
 
     private fun send(context: Context, assistant: String, prompt: String, history: List<Turn>, system: String, maxTokens: Int): AiReply {
         val request: () -> AiReply

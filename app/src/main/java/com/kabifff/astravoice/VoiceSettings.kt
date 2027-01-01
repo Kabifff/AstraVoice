@@ -2,7 +2,7 @@ package com.kabifff.astravoice
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.kabifff.astravoice.features.Assistants
+import com.kabifff.astravoice.features.Language
 import com.kabifff.astravoice.features.Persona
 import com.kabifff.astravoice.features.ReplyMode
 import com.kabifff.astravoice.features.WakeSensitivity
@@ -16,9 +16,12 @@ object VoiceSettings {
     fun prefs(context: Context): SharedPreferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     fun wakes(context: Context): Map<String, String> {
-        val prefs = prefs(context)
-        return (Assistants.all + Assistants.pip).associate { it.id to (prefs.getString(it.id, null)?.takeIf(String::isNotBlank) ?: it.defaultWake) }
+        val prefs = prefs(context); val language = language(context)
+        return language.wakes.mapValues { (id, standard) -> prefs.getString(language.wakeKey(id), null)?.takeIf(String::isNotBlank) ?: standard }
     }
+
+    fun language(context: Context): Language = Language.of(prefs(context).getString("language", null))
+    fun setLanguage(context: Context, language: Language) = prefs(context).edit().putString("language", language.name).apply()
 
     fun sensitivity(context: Context): WakeSensitivity = WakeSensitivity.of(prefs(context).getString(SENSITIVITY, null))
     fun setSensitivity(context: Context, value: WakeSensitivity) = prefs(context).edit().putString(SENSITIVITY, value.name).apply()
