@@ -15,7 +15,7 @@ enum class Language(val label: String, val locale: Locale, val folder: String, v
         (Assistants.all + Assistants.pip).associate { it.id to it.defaultWake }, ""),
     SPANISH("Español", Locale("es"), "vosk-model-es",
         SpeechModel("vosk-model-small-es-0.42", "https://alphacephei.com/vosk/models/vosk-model-small-es-0.42.zip", "09b239888f633ef2f0b4e09736e3d9936acfd810bc65d53fad45261762c6511f", 39_817_833),
-        mapOf(Assistants.COFFEETALK to "Oye café", "Claude" to "Oye Claude", "ChatGPT" to "Oye profesor", "Gemini" to "Oye Gemini", "Copilot" to "Oye copiloto", Assistants.PIP to "Oye astronauta"),
+        mapOf(Assistants.COFFEETALK to "Oye café", "Claude" to "Oye Claudio", "ChatGPT" to "Oye profesor", "Gemini" to "Oye Gemini", "Copilot" to "Oye copiloto", Assistants.PIP to "Oye astronauta"),
         "The user speaks Spanish. Answer in Spanish unless they ask for another language.");
 
     /** Settings key for a wake phrase. English keeps the original keys, so existing phrases survive. */

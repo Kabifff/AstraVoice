@@ -29,7 +29,7 @@ class LanguageTest {
     /** Exact output of vosk-model-small-es-0.42 for four synthetic voices. */
     @Test fun spanishPhrasesMatchWhatVoskHears() {
         mapOf(
-            "oye café cuál es la capital de noruega" to "CoffeeTalk", "oye claude cuéntame un chiste" to "Claude", "oye gemini cuéntame un chiste" to "Gemini",
+            "oye café cuál es la capital de noruega" to "CoffeeTalk", "oye claudio cuéntame un chiste" to "Claude", "oye gemini cuéntame un chiste" to "Gemini",
             "oye géminis cuéntame un chiste" to "Gemini", "oye profesor que es la lluvia" to "ChatGPT", "oye copiloto" to "Copilot",
             "oye astronauta qué hora es" to "Pip", "hoy astronauta que es la lluvia" to "Pip", "voy astronauta nueva conversación" to "Pip", "oye astronautas solo texto" to "Pip",
         ).forEach { (heard, who) -> assertEquals(heard, who, WakeMatcher.best(heard, spanish, BALANCED)?.first) }

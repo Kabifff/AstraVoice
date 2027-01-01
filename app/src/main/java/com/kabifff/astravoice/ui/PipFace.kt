@@ -99,7 +99,7 @@ private fun DrawScope.face(mood: PipMood, t: Float, wave: Float, color: Color) {
     fun arc(x: Float, y: Float, w: Float, h: Float, from: Float, sweep: Float) = drawArc(color, from, sweep, false, Offset(x - w / 2, y), Size(w, h), style = line)
     when (mood) {
         PipMood.SLEEPING, PipMood.PAUSED, PipMood.OFFLINE -> eyes { drawLine(color, Offset(it - 6, 55f), Offset(it + 6, 55f), 4f, StrokeCap.Round) }
-        PipMood.TROUBLE -> { drawLine(color, Offset(37f, 49f), Offset(49f, 54f), 4f, StrokeCap.Round); drawLine(color, Offset(71f, 49f), Offset(59f, 54f), 4f, StrokeCap.Round) }
+        PipMood.TROUBLE -> { drawLine(color, Offset(37f, 55f), Offset(49f, 50f), 4f, StrokeCap.Round); drawLine(color, Offset(71f, 55f), Offset(59f, 50f), 4f, StrokeCap.Round) }
         PipMood.WAKE -> eyes { drawCircle(color, 6f, Offset(it, 53f)) }
         PipMood.THINKING -> eyes { drawCircle(color, 4f, Offset(it + 3f * wave, 50f)) }
         // A short blink once a beat.
