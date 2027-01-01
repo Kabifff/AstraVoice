@@ -36,7 +36,8 @@ class CoffeeTalkClient(private val base: String, private val key: String?, priva
     }
 
     fun check(model: String): Check = try {
-        val status = call("/api/status", readMs = 5_000)
+        // Asked without the key: a "Models only" key may not use this route, and the server hasn't shown it is CoffeeTalk yet.
+        val status = call("/api/status", readMs = 5_000, auth = emptyMap())
         when {
             status.code != 200 || runCatching { JSONObject(status.body).optString("name") }.getOrNull() != "CoffeeTalk" ->
                 Check(false, if (status.code == 200) "Something answered, but it isn't CoffeeTalk." else CoffeeTalkProtocol.failure(status.code, status.body, remote))
@@ -56,9 +57,9 @@ class CoffeeTalkClient(private val base: String, private val key: String?, priva
     private fun noModels() = if (remote) "No models are installed on your computer yet." else
         "No models are installed on this phone. Models on your computer are separate: download one in CoffeeTalk with this phone selected."
 
-    private fun call(path: String, body: String? = null, readMs: Int): JsonHttp.Reply = try {
+    private fun call(path: String, body: String? = null, readMs: Int, auth: Map<String, String> = headers): JsonHttp.Reply = try {
         // Connecting is safe to repeat: nothing was sent yet. A timeout while answering is not repeated.
-        try { send(path, body, readMs) } catch (_: ConnectException) { Thread.sleep(700); send(path, body, readMs) }
+        try { send(path, body, readMs, auth) } catch (_: ConnectException) { Thread.sleep(700); send(path, body, readMs, auth) }
     } catch (_: ConnectException) {
         throw IllegalStateException(if (remote) "Your computer's CoffeeTalk isn't reachable. Check that it's on and connected." else
             "CoffeeTalk isn't running on this phone. Open CoffeeTalk and switch it to this phone.")
@@ -70,6 +71,6 @@ class CoffeeTalkClient(private val base: String, private val key: String?, priva
         throw IllegalStateException("The connection to CoffeeTalk broke off. Try again.")
     }
 
-    private fun send(path: String, body: String?, readMs: Int) =
-        JsonHttp.send(URL(base + path), headers, body, connectMs = if (remote) 10_000 else 3_000, readMs = readMs)
+    private fun send(path: String, body: String?, readMs: Int, auth: Map<String, String>) =
+        JsonHttp.send(URL(base + path), auth, body, connectMs = if (remote) 10_000 else 3_000, readMs = readMs)
 }

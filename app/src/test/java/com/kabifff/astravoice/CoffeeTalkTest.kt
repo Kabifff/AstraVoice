@@ -71,6 +71,13 @@ class CoffeeTalkTest {
         answer(status); answer("""{"error":{"message":"bad"}}""", 401)
         assertTrue(CoffeeTalkClient(base, "k").check("").message.contains("API key"))
     }
+    /** A real server answers 403 when a "Models only" key is sent to /api/status. */
+    @Test fun checkDoesNotSendTheKeyBeforeKnowingTheServer() {
+        answer(status); answer(oneModel)
+        assertTrue(CoffeeTalkClient(base, "kp_x").check("").ok)
+        assertNull(server.takeRequest().getHeader("Authorization"))
+        assertEquals("Bearer kp_x", server.takeRequest().getHeader("Authorization"))
+    }
     @Test fun stoppedServerIsExplained() {
         val closed = base; server.shutdown()
         assertTrue(CoffeeTalkClient(closed, null).check("").message.contains("isn't running on this phone"))
@@ -102,6 +109,10 @@ class CoffeeTalkTest {
         val missing = runCatching { client.ask("Ornith-1.5-9B Q8_0", "Hi") }.exceptionOrNull()?.message
         println("LIVE missing model: $missing")
         assertTrue(missing!!.contains("isn't installed"))
-        if (check.models.isNotEmpty()) println("LIVE answer: " + client.ask("", "Which color did I say?", listOf(Turn("user", "My color is blue."), Turn("assistant", "Noted.")), "Answer in one word."))
+        check.models.lastOrNull()?.let { model ->
+            val answer = client.ask(model.id, "Which color did I say? Answer in one word.", listOf(Turn("user", "My favorite color is blue."), Turn("assistant", "Noted.")), "You are brief.")
+            println("LIVE answer from ${model.name}: $answer")
+            assertTrue(answer, answer.contains("blue", true))
+        }
     }
 }
