@@ -11,14 +11,14 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class WakeMatcherTest {
-    private val defaults = Assistants.all.associate { it.id to it.defaultWake }
+    private val defaults = (Assistants.all + Assistants.pip).associate { it.id to it.defaultWake }
 
     /** Exact output of vosk-model-small-en-us-0.15 for four synthetic voices speaking the default phrases. */
     @Test fun matchesWhatVoskReallyHears() {
         val heard = mapOf(
             "hey coffee talk what is the capital of norway" to "CoffeeTalk", "a coffee talk what is the capital of norway" to "CoffeeTalk",
             "hey coffee talk" to "CoffeeTalk", "computer tell me a joke" to "Claude", "hey gemini tell me a joke" to "Gemini",
-            "hey g p t tell me a joke" to "ChatGPT", "hey gp t tell me a joke" to "ChatGPT", "hey copilot" to "Copilot",
+            "hey g p t tell me a joke" to "ChatGPT", "hey gp t tell me a joke" to "ChatGPT", "hey copilot" to "Copilot", "hey pip what time is it" to "Pip", "hey pit stop listening" to "Pip",
         )
         heard.forEach { (text, id) -> assertEquals(text, id, WakeMatcher.best(text, defaults, BALANCED)?.first) }
         assertEquals("tell me a joke", WakeMatcher.match("hey g p t tell me a joke", "Hey GPT", STRICT)?.remainder)

@@ -11,15 +11,25 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import androidx.annotation.VisibleForTesting
 import com.kabifff.astravoice.features.Assistants
+import com.kabifff.astravoice.features.CommandRouter
 import com.kabifff.astravoice.features.Heard
+import com.kabifff.astravoice.features.PipCommand
 import com.kabifff.astravoice.features.WakeSession
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -37,6 +47,8 @@ class ListeningService : Service() {
     private lateinit var worker: ExecutorService
     @Volatile private var handoff: Notification.Action? = null
     @Volatile private var speaking = false
+    @Volatile private var lastQuestion: String? = null
+    @Volatile private var lastReply: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -45,13 +57,14 @@ class ListeningService : Service() {
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel(CHANNEL, "Listening", NotificationManager.IMPORTANCE_LOW))
         speaker = Speaker(this)
-        worker = Executors.newSingleThreadExecutor()
+        // A cancelled request may still be waiting on the network, so the next one needs its own thread.
+        worker = Executors.newCachedThreadPool()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             STOP -> { stopSelf(); return START_NOT_STICKY }
-            SKIP -> { if (running) speaker.stop() else stopSelf(); return START_NOT_STICKY }
+            SKIP -> { if (!running) stopSelf() else if (speaking) speaker.stop() else resume(turn); return START_NOT_STICKY }
         }
         if (running) return START_NOT_STICKY
         try {
@@ -94,7 +107,7 @@ class ListeningService : Service() {
         }
     }
 
-    private fun hear(recognizer: Recognizer) = Microphone { running }.run(object : Microphone.Events {
+    private fun hear(recognizer: Recognizer) = input { running }.run(object : Microphone.Events {
         private var paused = false
         private var silent = false
 
@@ -153,6 +166,8 @@ class ListeningService : Service() {
     private fun handsOff(assistant: String) = assistant == Assistants.COFFEETALK && !CoffeeTalkConfig(this).direct
 
     private fun question(assistant: String, text: String) {
+        if (assistant == Assistants.PIP) { command(text); return }
+        lastQuestion = text
         if (handsOff(assistant)) {
             handoff = CoffeeTalkBridge.action(this, text)
             show(if (handoff == null) "CoffeeTalk isn't installed on this phone" else "Tap Open CoffeeTalk to ask there")
@@ -160,6 +175,51 @@ class ListeningService : Service() {
         }
         if (Assistants.find(assistant)?.hasApi != true) { say(assistant, "$assistant doesn't offer a way for other apps to talk to it yet.", failed = true); return }
         work(assistant, "Asking $assistant") { Answers.ask(this, assistant, text) }
+    }
+
+    private fun command(text: String) {
+        when (val command = CommandRouter.route(text, lastQuestion)) {
+            PipCommand.StopListening -> { running = false; stopSelf() }
+            PipCommand.Time -> say(Assistants.PIP, "It's ${LocalTime.now().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))}.")
+            PipCommand.Date -> say(Assistants.PIP, "It's ${LocalDate.now().format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))}.")
+            PipCommand.NewConversation -> { SavedConversations.startOver(); lastQuestion = null; say(Assistants.PIP, "Okay, starting fresh.") }
+            PipCommand.Repeat -> lastReply?.let { speak(begin("Speaking"), it) } ?: say(Assistants.PIP, "There's nothing to repeat yet.")
+            is PipCommand.AskEveryone -> roundtable(command.question)
+            is PipCommand.Ask -> if (command.question.isNotEmpty()) question(command.assistant, command.question) else {
+                session.expect(command.assistant, System.currentTimeMillis())
+                activated(command.assistant)
+                show("${command.assistant} is listening. Ask a question")
+            }
+            PipCommand.Unknown -> say(Assistants.PIP, "I can ask everyone, ask one assistant, tell the time, start a new conversation, or stop listening.", failed = true)
+        }
+    }
+
+    /** Reads each answer aloud in the order they arrive. */
+    private fun roundtable(question: String) {
+        lastQuestion = question
+        val members = Roundtable.members(this)
+        if (members.isEmpty()) { say(Assistants.PIP, "Set up at least one assistant for the roundtable first.", failed = true); return }
+        val mine = begin("Asking ${members.joinToString()}")
+        worker.execute {
+            val answered = LinkedBlockingQueue<Roundtable.Seat>()
+            Roundtable.ask(members, question, { Answers.ask(this, it, question) }, answered::add)
+            try {
+                repeat(members.size) { index ->
+                    var seat: Roundtable.Seat? = null
+                    while (seat == null) { if (turn != mine) return@execute; seat = answered.poll(200, TimeUnit.MILLISECONDS) }
+                    val text = seat.answer?.let { "${seat.assistant} says: $it" } ?: "${seat.assistant} couldn't answer. ${seat.problem}"
+                    lastReply = if (index == 0) text else "$lastReply\n$text"
+                    val spoken = CountDownLatch(1)
+                    speaking = true
+                    show("${seat.assistant} is answering")
+                    speaker.speak(text) { spoken.countDown() }
+                    spoken.await()
+                    speaking = false
+                    if (turn == mine && index < members.size - 1) show("Waiting for the other answers")
+                }
+                resume(mine)
+            } catch (_: InterruptedException) { /* Listening was stopped. */ }
+        }
     }
 
     /** Runs [job] off the listening thread and speaks what it returns, or why it failed. */
@@ -194,6 +254,7 @@ class ListeningService : Service() {
 
     private fun speak(mine: Int, text: String) {
         VoiceDiagnostics.update { it.copy(reply = text) }
+        lastReply = text
         speaking = true
         show("Speaking")
         speaker.speak(text) { problem ->
@@ -221,7 +282,7 @@ class ListeningService : Service() {
         val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val builder = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_mic)
             .setContentTitle("AstraVoice").setContentText(text).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
-        if (speaking) builder.addAction(button("Skip reply", SKIP, 3))
+        if (turn != 0) builder.addAction(button(if (speaking) "Skip reply" else "Cancel question", SKIP, 3))
         handoff?.let(builder::addAction)
         return builder.addAction(button("Stop listening", STOP, 1)).build()
     }
@@ -237,6 +298,8 @@ class ListeningService : Service() {
         private const val STOP = "STOP"
         private const val SKIP = "SKIP"
         private const val LISTENING = "Listening for a wake phrase"
+
+        @VisibleForTesting internal var input: (() -> Boolean) -> AudioInput = ::Microphone
 
         fun start(context: Context) { context.startForegroundService(Intent(context, ListeningService::class.java)) }
         fun stop(context: Context) { context.stopService(Intent(context, ListeningService::class.java)) }
