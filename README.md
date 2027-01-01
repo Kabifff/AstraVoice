@@ -28,7 +28,7 @@
 Never put API keys in issues or commits.
 
 ## Publish a release
-Set `versionName` in `app/build.gradle.kts`, merge to `main`, then push a matching tag such as `v0.4.0-alpha`. CI builds, signs and publishes it, and the app's update check finds it.
+Set `versionName` in `app/build.gradle.kts`, merge to `main`, then publish a release on GitHub with a matching new tag such as `v0.4.0-alpha`, or push that tag. CI builds and signs the APK and attaches it in a few minutes. Then the app's update check finds it.
 
 ## Build
 JDK 17 and Android SDK 36. The Gradle wrapper isn't included; CI uses Gradle 8.13: `gradle :app:testDebugUnitTest :app:assembleDebug`. The emulator tests are in `app/src/androidTest` and run on every pull request.
