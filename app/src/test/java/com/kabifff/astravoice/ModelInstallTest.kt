@@ -26,4 +26,19 @@ class ModelInstallTest {
         ModelInstall.install(root, stage) {}
         check(File(active, "data").readText() == "new")
     }
+
+    private fun zip(vararg names: String): java.io.InputStream {
+        val bytes = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(bytes).use { zip -> names.forEach { zip.putNextEntry(java.util.zip.ZipEntry(it)); if (!it.endsWith("/")) zip.write(1); zip.closeEntry() } }
+        return bytes.toByteArray().inputStream()
+    }
+
+    @Test fun importsModelZipAndCleansUp() {
+        ModelInstall.importZip(folder.root, zip("model/am/final.mdl", "model/conf/mfcc.conf")) {}
+        check(ModelInstall.isComplete(File(folder.root, "vosk-model")))
+        check(runCatching { ModelInstall.importZip(folder.root, zip("other/readme.txt")) {} }.isFailure)
+        check(runCatching { ModelInstall.importZip(folder.root, zip("m/../../escaped", "m/am/x", "m/conf/x")) {} }.isFailure)
+        check(ModelInstall.isComplete(File(folder.root, "vosk-model"))) { "a bad ZIP must not replace a working model" }
+        check(folder.root.list()!!.toList() == listOf("vosk-model"))
+    }
 }
