@@ -16,6 +16,9 @@ import com.kabifff.astravoice.features.Assistants
 import com.kabifff.astravoice.features.CommandRouter
 import com.kabifff.astravoice.features.Heard
 import com.kabifff.astravoice.features.PipCommand
+import com.kabifff.astravoice.features.Route
+import com.kabifff.astravoice.features.Routing
+import com.kabifff.astravoice.features.Statement
 import com.kabifff.astravoice.features.WakeSession
 import org.json.JSONObject
 import org.vosk.Model
@@ -47,6 +50,8 @@ class ListeningService : Service() {
     private lateinit var worker: ExecutorService
     @Volatile private var handoff: Notification.Action? = null
     @Volatile private var speaking = false
+    /** Stops the network requests of the current turn. */
+    @Volatile private var onCancel: () -> Unit = {}
     @Volatile private var lastQuestion: String? = null
     @Volatile private var lastReply: String? = null
 
@@ -64,7 +69,7 @@ class ListeningService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             STOP -> { stopSelf(); return START_NOT_STICKY }
-            SKIP -> { if (!running) stopSelf() else if (speaking) speaker.stop() else resume(turn); return START_NOT_STICKY }
+            SKIP -> { if (!running) stopSelf() else if (speaking) speaker.stop() else { onCancel(); resume(turn) }; return START_NOT_STICKY }
         }
         if (running) return START_NOT_STICKY
         try {
@@ -84,6 +89,7 @@ class ListeningService : Service() {
     override fun onDestroy() {
         running = false
         turn = 0
+        onCancel()
         worker.shutdownNow()
         speaker.shutdown()
         getSystemService(NotificationManager::class.java).cancel(NOTE)
@@ -157,7 +163,7 @@ class ListeningService : Service() {
     }
 
     private fun activated(assistant: String) {
-        VoiceDiagnostics.update { it.copy(wake = assistant, error = "") }
+        VoiceDiagnostics.update { it.copy(wake = assistant, error = "", route = "") }
         SoundFeedback.play(assistant, true)
     }
 
@@ -190,7 +196,25 @@ class ListeningService : Service() {
                 activated(command.assistant)
                 show("${command.assistant} is listening. Ask a question")
             }
-            PipCommand.Unknown -> say(Assistants.PIP, "I can ask everyone, ask one assistant, tell the time, start a new conversation, or stop listening.", failed = true)
+            PipCommand.CompareAnswers -> compare()
+            is PipCommand.Debate -> debate(command.topic)
+            is PipCommand.Question -> route(command.text)
+            PipCommand.Unknown -> say(Assistants.PIP, "I can answer questions, ask everyone, compare answers, hold a debate, or stop listening.", failed = true)
+        }
+    }
+
+    /** Passes a question asked of Pip to an assistant, and always says when that isn't the one the user prefers. */
+    private fun route(text: String) {
+        val now = Answers.situation(this)
+        when (val route = Routing.choose(text, now)) {
+            is Route.To -> {
+                VoiceDiagnostics.update { it.copy(route = "${route.assistant} answered. ${route.reason}.") }
+                lastQuestion = text
+                val notice = if (route.fallback) "${route.reason}, so ${route.assistant} is answering. " else ""
+                work(route.assistant, "Asking ${route.assistant}") { notice + Answers.ask(this, route.assistant, text) }
+            }
+            Route.Everyone -> roundtable(text)
+            is Route.Nobody -> say(Assistants.PIP, route.reason, failed = true)
         }
     }
 
@@ -199,35 +223,86 @@ class ListeningService : Service() {
         lastQuestion = question
         val members = Roundtable.members(this)
         if (members.isEmpty()) { say(Assistants.PIP, "Set up at least one assistant for the roundtable first.", failed = true); return }
-        val mine = begin("Asking ${members.joinToString()}")
+        val answered = LinkedBlockingQueue<Roundtable.Seat>()
+        var left = members.size
+        series("Asking ${members.joinToString()}", stop = Roundtable::cancel, start = { Roundtable.ask(members, question, { Answers.ask(this, it, question) }, answered::add) }) {
+            if (left == 0) End else answered.poll(200, TimeUnit.MILLISECONDS)?.let { seat ->
+                left--
+                seat.assistant to (seat.answer?.let { "${seat.assistant} says: $it" } ?: "${seat.assistant} couldn't answer. ${seat.problem}")
+            }
+        }
+    }
+
+    private fun compare() {
+        val judge = Roundtable.round.value.answers.takeIf { it.size > 1 }?.first()?.first
+        if (judge == null) { say(Assistants.PIP, "Ask everyone something first, then I can compare the answers.", failed = true); return }
+        work(judge, "$judge is comparing the answers") {
+            val done = LinkedBlockingQueue<Roundtable.Seat>()
+            Roundtable.compare(judge, { prompt, system -> Answers.once(this, judge, prompt, system).text }, done::add)
+            done.take().let { it.answer ?: throw IllegalStateException(it.problem) }
+        }
+    }
+
+    private fun debate(topic: String) {
+        val members = Roundtable.members(this).take(4)
+        if (members.size < 2) { say(Assistants.PIP, "A debate needs at least two assistants that are set up.", failed = true); return }
+        val plan = try { Debate.Plan(topic, members, VoiceSettings.debateRounds(this), VoiceSettings.debateTokens(this)) }
+        catch (e: IllegalArgumentException) { say(Assistants.PIP, e.message.orEmpty(), failed = true); return }
+        if (Debate.state.value.running) { say(Assistants.PIP, "A debate is already running.", failed = true); return }
+        val said = LinkedBlockingQueue<Statement>(); val over = CountDownLatch(1)
+        series("Debating: $topic", stop = Debate::cancel, start = {
+            worker.execute { try { Debate.run(plan, { who, prompt, system -> Answers.once(this, who, prompt, system) }, said::add) } finally { over.countDown() } }
+        }) {
+            val finished = over.count == 0L
+            val statement = said.poll(200, TimeUnit.MILLISECONDS)
+            when {
+                statement != null -> statement.speaker to if (statement.speaker == Debate.SUMMARY) "To sum up: ${statement.text}" else "${statement.speaker}, ${statement.side}: ${statement.text}"
+                finished -> End
+                else -> null
+            }
+        }
+    }
+
+    /**
+     * Speaks several pieces in one turn as they become available. [next] returns a speaker and text, null when nothing is
+     * ready yet, or [End]. "Skip reply" skips one piece; cancelling calls [stop].
+     */
+    private fun series(status: String, stop: () -> Unit, start: () -> Unit, next: () -> Pair<String, String>?) {
+        val mine = begin(status)
+        onCancel = stop
         worker.execute {
-            val answered = LinkedBlockingQueue<Roundtable.Seat>()
-            Roundtable.ask(members, question, { Answers.ask(this, it, question) }, answered::add)
             try {
-                repeat(members.size) { index ->
-                    var seat: Roundtable.Seat? = null
-                    while (seat == null) { if (turn != mine) return@execute; seat = answered.poll(200, TimeUnit.MILLISECONDS) }
-                    val text = seat.answer?.let { "${seat.assistant} says: $it" } ?: "${seat.assistant} couldn't answer. ${seat.problem}"
-                    lastReply = if (index == 0) text else "$lastReply\n$text"
+                start()
+                lastReply = null
+                while (true) {
+                    val piece = next()
+                    if (turn != mine) return@execute
+                    if (piece == null) continue
+                    if (piece === End) break
+                    lastReply = listOfNotNull(lastReply, piece.second).joinToString("\n")
+                    VoiceDiagnostics.update { it.copy(reply = lastReply.orEmpty()) }
                     val spoken = CountDownLatch(1)
                     speaking = true
-                    show("${seat.assistant} is answering")
-                    speaker.speak(text) { spoken.countDown() }
+                    show("${piece.first} is speaking")
+                    speaker.speak(piece.second) { spoken.countDown() }
                     spoken.await()
                     speaking = false
-                    if (turn == mine && index < members.size - 1) show("Waiting for the other answers")
+                    if (turn == mine) show("Waiting for more")
                 }
-                resume(mine)
-            } catch (_: InterruptedException) { /* Listening was stopped. */ }
+            } catch (_: InterruptedException) { /* Listening was stopped. */
+            } catch (e: Exception) { VoiceDiagnostics.error(e.message ?: "That didn't work.") }
+            resume(mine)
         }
     }
 
     /** Runs [job] off the listening thread and speaks what it returns, or why it failed. */
     private fun work(assistant: String, status: String, job: () -> String) {
         val mine = begin(status)
+        val cancellation = Cancellation()
+        onCancel = cancellation::cancel
         try {
             worker.execute {
-                val result = runCatching(job)
+                val result = runCatching { cancellation.use(job) }
                 if (turn != mine) return@execute
                 result.onSuccess { speak(mine, it) }.onFailure {
                     val reason = it.message ?: "The request failed."
@@ -246,6 +321,7 @@ class ListeningService : Service() {
 
     private fun begin(status: String): Int {
         handoff = null
+        onCancel = {}
         val mine = turns.incrementAndGet()
         turn = mine
         show(status)
@@ -293,6 +369,8 @@ class ListeningService : Service() {
     }
 
     companion object {
+        /** Marks the end of a series. Compared by identity. */
+        private val End = Pair("", "")
         private const val CHANNEL = "listen"
         private const val NOTE = 101
         private const val STOP = "STOP"

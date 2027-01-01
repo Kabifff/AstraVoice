@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +30,7 @@ import com.kabifff.astravoice.HistoryStore
 import com.kabifff.astravoice.LiveConversationMemory
 import com.kabifff.astravoice.SavedChat
 import com.kabifff.astravoice.SavedConversations
+import com.kabifff.astravoice.Usage
 import com.kabifff.astravoice.VoiceSettings
 import com.kabifff.astravoice.features.Assistants
 import com.kabifff.astravoice.features.Turn
@@ -83,11 +85,18 @@ private fun PrivacySection(saved: Int, onKeep: (Int) -> Unit) = Section("Privacy
     var incognito by remember { mutableStateOf(VoiceSettings.incognito(context)) }
     var keep by remember { mutableIntStateOf(VoiceSettings.keepDays(context)) }
     var turns by remember { mutableIntStateOf(VoiceSettings.contextTurns(context)) }
+    var privateOnly by remember { mutableStateOf(VoiceSettings.privateOnly(context)) }
+    ToggleRow("Private mode", privateOnly, if (privateOnly) "Only CoffeeTalk is asked. Every other assistant is blocked." else "Block every assistant except CoffeeTalk.") {
+        privateOnly = it; VoiceSettings.setPrivateOnly(context, it)
+    }
     ToggleRow("Save conversations", saves, "Encrypted on this phone with a key that can't leave it. Never uploaded or backed up.") { saves = it; VoiceSettings.setSavesHistory(context, it) }
     ToggleRow("Incognito", incognito, if (incognito) "Nothing is being saved. Turning this off forgets the conversation." else "Talk without saving anything.") {
         incognito = it; SavedConversations.setIncognito(context, it)
     }
     Note("Either way, questions to Claude, ChatGPT and Gemini go to those companies, which keep their own records. CoffeeTalk runs on your own devices.")
+    val month by Usage.month.collectAsState()
+    val asked = Usage.paid.mapNotNull { id -> month.uses[id]?.takeIf { it.requests > 0 }?.let { "$id ${it.requests}" } }
+    Note(if (asked.isEmpty()) "No questions have left for a company's AI this month." else "Questions sent to companies this month: ${asked.joinToString()}.")
     if (saves || saved > 0) {
         Text("Delete saved conversations", fontWeight = FontWeight.Bold)
         listOf(0 to "Only when I delete them", 30 to "After 30 days", 90 to "After 90 days", 365 to "After a year").forEach { (days, label) ->

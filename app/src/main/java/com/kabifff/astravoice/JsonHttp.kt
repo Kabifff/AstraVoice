@@ -4,6 +4,24 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
+/** Lets another thread stop requests made inside [use]. A stopped request ends at once instead of running into its timeout. */
+class Cancellation {
+    @Volatile var cancelled = false; private set
+    private val open = mutableSetOf<HttpURLConnection>()
+
+    fun cancel() {
+        val stop = synchronized(open) { cancelled = true; open.toList() }
+        // Closing a connection can touch the network, which Android forbids on the main thread.
+        if (stop.isNotEmpty()) Thread { stop.forEach { runCatching { it.disconnect() } } }.start()
+    }
+    fun check() { if (cancelled) throw IllegalStateException("Cancelled") }
+    fun <T> use(block: () -> T): T { val before = current.get(); current.set(this); try { return block() } finally { current.set(before) } }
+
+    internal fun opened(connection: HttpURLConnection) = synchronized(open) { check(); open.add(connection) }
+    internal fun closed(connection: HttpURLConnection) = synchronized(open) { open.remove(connection) }
+    internal companion object { val current = ThreadLocal<Cancellation?>() }
+}
+
 /** Small JSON-over-HTTP client. Never follows redirects, so a key can't be forwarded to another host, and bounds every reply. */
 object JsonHttp {
     data class Reply(val code: Int, val body: String, val retryAfterSeconds: Long? = null)
@@ -13,6 +31,8 @@ object JsonHttp {
         connectMs: Int = 15_000, readMs: Int = 60_000, maxChars: Int = 1_000_000,
     ): Reply {
         val connection = url.openConnection() as HttpURLConnection
+        val cancellation = Cancellation.current.get()
+        cancellation?.opened(connection)
         try {
             connection.instanceFollowRedirects = false
             connection.connectTimeout = connectMs
@@ -29,7 +49,7 @@ object JsonHttp {
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.use { read(it, if (code in 200..299) maxChars else 8_000, strict = code in 200..299) }.orEmpty()
             return Reply(code, text, connection.getHeaderField("Retry-After")?.trim()?.toLongOrNull())
-        } finally { connection.disconnect() }
+        } finally { cancellation?.closed(connection); connection.disconnect() }
     }
 
     private fun read(stream: InputStream, limit: Int, strict: Boolean): String {

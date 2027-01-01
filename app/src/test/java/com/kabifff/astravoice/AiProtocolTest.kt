@@ -1,5 +1,6 @@
 package com.kabifff.astravoice
 
+import com.kabifff.astravoice.features.Tokens
 import com.kabifff.astravoice.features.Turn
 import org.json.JSONArray
 import org.json.JSONObject
@@ -77,5 +78,14 @@ class AiProtocolTest {
         assertEquals(listOf(AiProtocol.Model("gemini-x", "Gemini X")), AiProtocol.models("Gemini",
             """{"models":[{"name":"models/gemini-x","displayName":"Gemini X","supportedGenerationMethods":["generateContent"]},{"name":"models/other","supportedGenerationMethods":["countTokens"]}]}"""))
         assertEquals("Claude X", AiProtocol.models("Claude", """{"data":[{"id":"claude-x","display_name":"Claude X"}]}""").single().name)
+    }
+
+    @Test fun readsReportedTokensAndNeverInventsThem() {
+        assertEquals(Tokens(15, 20), AiProtocol.tokens("Claude", """{"usage":{"input_tokens":10,"cache_read_input_tokens":5,"output_tokens":20}}"""))
+        assertEquals(Tokens(10, 20), AiProtocol.tokens("ChatGPT", """{"usage":{"input_tokens":10,"output_tokens":20}}"""))
+        assertEquals(Tokens(10, 27), AiProtocol.tokens("Gemini", """{"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"thoughtsTokenCount":7}}"""))
+        assertEquals(Tokens(10, 7), AiProtocol.tokens("Gemini", """{"usageMetadata":{"promptTokenCount":10,"thoughtsTokenCount":7}}"""))
+        assertEquals(Tokens(10, null), AiProtocol.tokens("Gemini", """{"usageMetadata":{"promptTokenCount":10}}"""))
+        assertNull(AiProtocol.tokens("Claude", "{}"))
     }
 }

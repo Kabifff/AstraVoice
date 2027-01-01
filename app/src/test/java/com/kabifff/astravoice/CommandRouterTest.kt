@@ -3,7 +3,10 @@ package com.kabifff.astravoice
 import com.kabifff.astravoice.features.CommandRouter.route
 import com.kabifff.astravoice.features.PipCommand.Ask
 import com.kabifff.astravoice.features.PipCommand.AskEveryone
+import com.kabifff.astravoice.features.PipCommand.CompareAnswers
+import com.kabifff.astravoice.features.PipCommand.Debate
 import com.kabifff.astravoice.features.PipCommand.NewConversation
+import com.kabifff.astravoice.features.PipCommand.Question
 import com.kabifff.astravoice.features.PipCommand.Repeat
 import com.kabifff.astravoice.features.PipCommand.StopListening
 import com.kabifff.astravoice.features.PipCommand.Time
@@ -34,6 +37,10 @@ class CommandRouterTest {
     @Test fun otherCommands() {
         assertEquals(NewConversation, route("Start over."))
         assertEquals(Repeat, route("say that again"))
-        listOf("", "stop the car", "ask my mother about dinner", "play some music").forEach { assertEquals(it, Unknown, route(it)) }
+        assertEquals(CompareAnswers, route("Compare the answers"))
+        assertEquals(Debate("remote work"), route("debate remote work"))
+        assertEquals(Debate("cats are better than dogs"), route("have a debate about cats are better than dogs"))
+        assertEquals(Unknown, route(""))
+        listOf("stop the car", "ask my mother about dinner", "what is rain").forEach { assertEquals(it, Question(it), route(it)) }
     }
 }

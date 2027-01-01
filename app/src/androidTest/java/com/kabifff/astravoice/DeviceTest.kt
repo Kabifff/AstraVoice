@@ -19,6 +19,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import com.kabifff.astravoice.features.Assistants
+import com.kabifff.astravoice.features.Limits
 import com.kabifff.astravoice.features.WakeMatcher
 import com.kabifff.astravoice.features.WakeSensitivity
 import okhttp3.mockwebserver.Dispatcher
@@ -235,6 +236,27 @@ class DeviceTest {
                 queue.add(clips[3])
                 waitFor("Pip to stop listening", 30) { !VoiceDiagnostics.snapshot.value.running }
             } finally { ListeningService.input = original }
+        }
+    }
+
+    /** Limits and private mode must hold for every way of asking. */
+    @Test fun limitsAndPrivateModeBlockRequests() = withCoffeeTalk {
+        val prefs = VoiceSettings.prefs(context); val vault = SecureKeys(context)
+        prefs.edit().putString("model_Claude", "test-model").apply(); vault.put("Claude", "not-a-key")
+        try {
+            VoiceSettings.setPrivateOnly(context, true)
+            assertFalse(Answers.isReady(context, "Claude"))
+            assertTrue(runCatching { Answers.ask(context, "Claude", "hello") }.exceptionOrNull()!!.message!!.contains("Private mode"))
+            assertTrue(runCatching { Answers.once(context, "Claude", "hello", "") }.exceptionOrNull()!!.message!!.contains("Private mode"))
+            assertEquals("The moon is made of rock.", Answers.ask(context, Assistants.COFFEETALK, "the moon"))
+            VoiceSettings.setPrivateOnly(context, false)
+            Usage.reset(context); Usage.begin(context, "Claude"); Usage.setLimits(context, Limits(requests = 1))
+            assertTrue(runCatching { Answers.ask(context, "Claude", "hello") }.exceptionOrNull()!!.message!!.contains("limit of 1"))
+            assertEquals("a refused question isn't counted", 1, Usage.load(context).uses.getValue("Claude").requests)
+            assertEquals("The moon is made of rock.", Answers.ask(context, Assistants.COFFEETALK, "the moon"))
+        } finally {
+            VoiceSettings.setPrivateOnly(context, false); Usage.setLimits(context, Limits()); Usage.reset(context)
+            vault.put("Claude", ""); prefs.edit().remove("model_Claude").apply()
         }
     }
 

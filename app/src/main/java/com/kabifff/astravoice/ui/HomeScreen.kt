@@ -26,6 +26,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kabifff.astravoice.R
+import com.kabifff.astravoice.Usage
 import com.kabifff.astravoice.VoiceDiagnostics
 import com.kabifff.astravoice.VoiceSettings
 import com.kabifff.astravoice.features.Assistants
@@ -70,7 +71,19 @@ fun ListeningCard(modelReady: Boolean, modelStatus: String, notice: String, onIm
 }
 
 @Composable
+fun LimitWarning() {
+    val context = LocalContext.current
+    val month by Usage.month.collectAsState()
+    val limits = Usage.limits(context); val prices = Usage.prices(context)
+    val refusal = month.refusal(limits, Usage.paid, prices)
+    if (refusal != null) Section("Monthly limit reached") { Feedback(refusal, problem = true) }
+    else if (month.nearLimit(limits, Usage.paid, prices)) Section("Close to your monthly limit") { Note("You've used more than 80% of this month's limit. See Settings.") }
+}
+
+@Composable
 fun LastReplyCard() {
     val live by VoiceDiagnostics.snapshot.collectAsState()
-    if (live.reply.isNotBlank()) Section("Last reply") { SelectionContainer { Text(live.reply) } }
+    if (live.reply.isNotBlank()) Section("Last reply") { SelectionContainer { Text(live.reply) }
+        if (live.route.isNotBlank()) Note(live.route)
+    }
 }

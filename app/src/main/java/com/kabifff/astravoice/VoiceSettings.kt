@@ -3,6 +3,7 @@ package com.kabifff.astravoice
 import android.content.Context
 import android.content.SharedPreferences
 import com.kabifff.astravoice.features.Assistants
+import com.kabifff.astravoice.features.Persona
 import com.kabifff.astravoice.features.WakeSensitivity
 
 /** One place for the settings keys shared by the service and the screens. Existing keys are kept so upgrades lose nothing. */
@@ -44,4 +45,22 @@ object VoiceSettings {
     /** Assistants left out of AI Roundtable. Stored as exceptions so a newly set up assistant joins by itself. */
     fun absent(context: Context): Set<String> = prefs(context).getStringSet("roundtable_absent", emptySet()).orEmpty().toSet()
     fun setAbsent(context: Context, ids: Set<String>) = prefs(context).edit().putStringSet("roundtable_absent", ids).apply()
+
+    fun persona(context: Context, assistant: String): Persona = Persona.of(prefs(context).getString("persona_$assistant", null))
+    fun customPersona(context: Context, assistant: String): String = prefs(context).getString("persona_text_$assistant", "").orEmpty()
+    fun setPersona(context: Context, assistant: String, persona: Persona, custom: String) =
+        prefs(context).edit().putString("persona_$assistant", persona.name).putString("persona_text_$assistant", custom.take(Persona.MAX_CUSTOM)).apply()
+
+    /** Only CoffeeTalk may be asked. Enforced in [Answers] for every feature. */
+    fun privateOnly(context: Context): Boolean = prefs(context).getBoolean("private_only", false)
+    fun setPrivateOnly(context: Context, on: Boolean) = prefs(context).edit().putBoolean("private_only", on).apply()
+
+    /** Who answers questions asked of Pip. Null lets AstraVoice choose. */
+    fun pipPrefers(context: Context): String? = prefs(context).getString("pip_prefers", null)
+    fun setPipPrefers(context: Context, assistant: String?) = prefs(context).edit().putString("pip_prefers", assistant).apply()
+
+    fun debateRounds(context: Context): Int = prefs(context).getInt("debate_rounds", 2).coerceIn(1, Debate.MAX_ROUNDS)
+    fun setDebateRounds(context: Context, rounds: Int) = prefs(context).edit().putInt("debate_rounds", rounds).apply()
+    fun debateTokens(context: Context): Long = prefs(context).getLong("debate_tokens", 20_000)
+    fun setDebateTokens(context: Context, tokens: Long) = prefs(context).edit().putLong("debate_tokens", tokens).apply()
 }

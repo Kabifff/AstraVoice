@@ -22,17 +22,19 @@ class CoffeeTalkClient(private val base: String, private val key: String?, priva
         return CoffeeTalkProtocol.models(reply.body)
     }
 
-    fun ask(model: String, question: String, history: List<Turn> = emptyList(), system: String? = null): String {
+    fun ask(model: String, question: String, history: List<Turn> = emptyList(), system: String? = null): String = reply(model, question, history, system).text
+
+    fun reply(model: String, question: String, history: List<Turn> = emptyList(), system: String? = null): AiReply {
         val chosen = model.ifBlank {
             val installed = models()
             CoffeeTalkProtocol.choose("", installed)?.id ?: throw IllegalStateException(
                 if (installed.isEmpty()) noModels() else "Choose which CoffeeTalk model to use in Assistants."
             )
         }
-        val body = CoffeeTalkProtocol.request(chosen, question, history, system)
+        val body = CoffeeTalkProtocol.request(chosen, question, history, system, limit = 24_000)
         val reply = call("/api/chat", body, readMs = 180_000)
         check(reply.code == 200) { CoffeeTalkProtocol.failure(reply.code, reply.body, remote) }
-        return CoffeeTalkProtocol.response(reply.body)
+        return AiReply(CoffeeTalkProtocol.response(reply.body), CoffeeTalkProtocol.tokens(reply.body))
     }
 
     fun check(model: String): Check = try {

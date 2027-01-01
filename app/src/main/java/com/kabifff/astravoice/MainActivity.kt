@@ -38,8 +38,10 @@ import com.kabifff.astravoice.ui.AppearanceCard
 import com.kabifff.astravoice.ui.AstraTheme
 import com.kabifff.astravoice.ui.ChatsScreen
 import com.kabifff.astravoice.ui.CoffeeTalkCard
+import com.kabifff.astravoice.ui.DebateCard
 import com.kabifff.astravoice.ui.Header
 import com.kabifff.astravoice.ui.LastReplyCard
+import com.kabifff.astravoice.ui.LimitWarning
 import com.kabifff.astravoice.ui.ListeningCard
 import com.kabifff.astravoice.ui.PipCard
 import com.kabifff.astravoice.ui.ProviderCard
@@ -47,6 +49,7 @@ import com.kabifff.astravoice.ui.ReplyLengthCard
 import com.kabifff.astravoice.ui.RoundtableScreen
 import com.kabifff.astravoice.ui.SensitivityCard
 import com.kabifff.astravoice.ui.UpdatesCard
+import com.kabifff.astravoice.ui.UsageCard
 
 class MainActivity : ComponentActivity() {
     private enum class Tab(val label: String, val icon: Int) {
@@ -106,6 +109,7 @@ class MainActivity : ComponentActivity() {
         if (!modelReady.value && modelStatus.value.isEmpty()) {
             modelStatus.value = "Download vosk-model-small-en-us-0.15.zip from alphacephei.com/vosk/models, then import it without unzipping."
         }
+        Usage.load(this)
         val prefs = VoiceSettings.prefs(this)
         val version = packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown"
         setContent {
@@ -130,14 +134,16 @@ class MainActivity : ComponentActivity() {
                                     ListeningCard(modelReady.value, modelStatus.value, notice.value,
                                         onImport = { picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
                                         onStart = ::start, onStop = { ListeningService.stop(this@MainActivity) })
+                                    LimitWarning()
                                     LastReplyCard()
                                 }
                                 Tab.ASSISTANTS -> (Assistants.all + Assistants.pip).forEach { when (it.id) { Assistants.COFFEETALK -> CoffeeTalkCard(it); Assistants.PIP -> PipCard(it); else -> ProviderCard(it) } }
-                                Tab.ROUNDTABLE -> RoundtableScreen()
+                                Tab.ROUNDTABLE -> { RoundtableScreen(); DebateCard() }
                                 Tab.CHATS -> ChatsScreen()
                                 Tab.SETTINGS -> {
                                     SensitivityCard()
                                     ReplyLengthCard()
+                                    UsageCard()
                                     AppearanceCard(theme) { theme = it; prefs.edit().putString("theme", it).apply() }
                                     UpdatesCard(updateStatus.value, release.value != null, ::checkUpdates) {
                                         release.value?.let { item -> background("Downloading and checking the update", updateStatus) { UpdateManager.downloadAndInstall(this@MainActivity, item) } }
